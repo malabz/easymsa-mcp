@@ -1,6 +1,6 @@
 ---
 name: multiple-sequence-alignment
-description: "Use when aligning homologous DNA, RNA or protein sequences, working with viral, organellar or rRNA cohorts, refining an existing alignment, or performing alignment QC. 用于多序列比对（MSA）、核酸或蛋白质序列比对、比对优化与质量检查。"
+description: "Use when aligning homologous DNA, RNA or protein FASTA (.fa/.fasta/.faa/.aln) sequences, running SuperMUSCLE, MAFFT, MUSCLE, HAlign, FMAlign2, minipoa or ReAlign-N, working with viral, organellar or rRNA cohorts, or performing alignment QC and coordinate slicing. 用于多序列比对（MSA）、核酸或蛋白质序列比对、比对精修、质量检查与区间切片。"
 license: MIT
 metadata:
   version: "0.1.0"
@@ -14,13 +14,14 @@ metadata:
 
 # Multiple sequence alignment
 
-Inspect your active toolset first. Choose the interface that can access the input.
+Inspect your active toolset first and pick the matching execution path:
 
-- Local or hybrid `easymsa` provides 8 file-based tools via `uvx easymsa-mcp`. Use paths visible to that server.
-- Hosted `easymsa-cloud` at `https://api.easymsa.cn/mcp` provides 5 tools for pasted FASTA. Use only text approved for upload, up to 200,000 characters. Local paths are inaccessible.
-- Standalone [scripts/fasta_qc.py](./scripts/fasta_qc.py) handles local inspection and preferences without an MCP connection. Alignment requires an execution tool.
+- **Local/hybrid MCP (`easymsa`, `uvx easymsa-mcp`)**: 8 file-based tools (`configure_backend_preference`, `inspect_fasta`, `prepare_fasta`, `run_msa`, `get_msa_job`, `refine_alignment`, `summarize_alignment`, `extract_subalignment`) reading paths visible to that server.
+- **Installed CLI (`easymsa-mcp <subcommand> --json`)**: shell equivalents `config`, `inspect`, `prepare`, `align`, `status`, `refine`, `summarize`, `slice` (never run `easymsa-mcp run_msa`).
+- **Hosted cloud MCP (`easymsa-cloud`, `https://api.easymsa.cn/mcp`)**: 5 tools for upload-approved pasted FASTA (`<= 200,000` chars; cannot read local paths). Check `easymsa_service_capabilities`, submit with `submit_alignment_fasta(fasta_text=...)` or `submit_realignment_fasta(aligned_fasta_text=...)`, keep `(jobId, token)` to poll `get_alignment_job(job_id=..., token=...)`, inspect slices via `get_alignment_preview`, and return `viewerUrl` (for larger or local files, use `uvx easymsa-mcp`).
+- **Standalone [scripts/fasta_qc.py](./scripts/fasta_qc.py)**: local QC and preference helper when no MCP/CLI is installed; always resolve `<skill_dir>/scripts/fasta_qc.py` relative to this `SKILL.md` directory rather than CWD.
 
-For confidential requests use the file-based tools with `privacy="local_only"`. This overrides a saved cloud preference and runs once locally even if no default is configured. It leaves the default unchanged.
+For confidential requests use the file-based tools (or CLI `--privacy local_only`) with `privacy="local_only"`. This overrides any saved cloud default, runs once locally even when unconfigured, and leaves saved preferences unchanged.
 
 ## When to Use vs When NOT to Use
 
@@ -42,10 +43,10 @@ If the intended comparison is unclear, establish the locus and downstream analys
 
 Inspection, preparation, local summaries, slices and resuming a job need no backend choice.
 For file-based execution without `privacy="local_only"`, check `inspect_fasta` → `preference_status`.
-Alternatively call `configure_backend_preference()` or run the following from this skill directory.
+Alternatively call `configure_backend_preference()` or run `<skill_dir>/scripts/fasta_qc.py` (resolved relative to this `SKILL.md` directory):
 
 ```sh
-python scripts/fasta_qc.py --show-preference --json
+python "<skill_dir>/scripts/fasta_qc.py" --show-preference --json
 ```
 
 If `configured` is true, proceed with `backend="auto"`. Never repeat onboarding.
@@ -60,7 +61,7 @@ If they already supplied an explicit default, save it directly.
 Use `configure_backend_preference(default_backend="local")` for a local choice.
 For cloud use `configure_backend_preference(default_backend="easymsa_cloud")`.
 The CLI equivalents are `easymsa-mcp config --default-backend local` or `easymsa_cloud`.
-With only the skill, use `python scripts/fasta_qc.py --set-default-backend local` with the selected value.
+With only the skill, use `python "<skill_dir>/scripts/fasta_qc.py" --set-default-backend local` with the selected value.
 
 Verify `configured`, then retry the original call once.
 A `preference_required` response means execution has not started. It is safe to retry after saving.
@@ -83,12 +84,7 @@ A saved local choice never authorizes a silent cloud fallback.
 
 ### 1. Inspect & Strand Check
 
-Call `inspect_fasta(input_path=path)` with the original plain or compressed file.
-For an installation check, run the bundled synthetic example.
-
-```sh
-python scripts/fasta_qc.py --demo --json
-```
+Call `inspect_fasta(input_path=path)` with the original plain or compressed file (or test installation via `python "<skill_dir>/scripts/fasta_qc.py" --demo --json`).
 
 Review `n`, `alphabet`, `lengths`, gap presence, duplicate IDs, invalid counts and warnings.
 Check empty rows and resolve mixed alphabets before alignment.
@@ -160,16 +156,13 @@ For a combined cloud job check `realignment.status`. A final file can be the ini
 
 Call `summarize_alignment(input_path=aligned_path)` on the downloaded or local FASTA.
 Check row count against the input and account for any documented filtering.
-Report aligned width, gap fraction, conserved columns and outlier IDs.
-Compare `per_sequence_mismatch_summary` with the flagged rows. The thresholds use the cohort median
-and median absolute deviation (MAD), with different limits for nucleotide and protein alignments.
-Use a targeted slice to inspect questionable rows or boundaries.
-Reference coordinates are 1-based inclusive and include internal insertion columns.
-Return the alignment and report paths, method and concise QC findings.
-For cloud jobs include the private `viewer_url` for the selected stage.
-Check `input_verification` and keep `stage_alignment_path` for comparisons. Share only the methods summary from `report.md` when a credential-free description is needed.
-If requested, consider ClipKIT or trimAl on a copy and compare sensitivity before phylogenetics.
-Keep the untrimmed alignment, site mask and model settings for downstream IQ-TREE work.
+Use `extract_subalignment` (1-based inclusive columns or ungapped reference coordinates, preserving internal insertions) to inspect questionable regions.
+Present four items in your final handoff:
+- **Execution**: backend, resolved aligner/mode (not `"auto"`), and stage (`initial`/`refined`/`final`).
+- **QC metrics**: `rows × columns`, gap fraction, conserved columns, `per_sequence_mismatch_summary`, and MAD outlier IDs (flag for biological review; never auto-delete).
+- **Artifacts**: `aligned.fasta`, `stage_alignment_path`, `report.md`, `reproduce.sh`, `.map.json` (if prepared), and `input_verification`.
+- **Sharing**: private `viewer_url` / `viewerUrl` (warn of 7-day cloud retention and bearer-link access) or the credential-free `Methods summary` from `report.md`.
+If requested, compare ClipKIT or trimAl on a copy while retaining the untrimmed alignment, site mask and model settings for IQ-TREE.
 
 ## High-Signal Gotchas & Post-Alignment Validation Checklist
 
