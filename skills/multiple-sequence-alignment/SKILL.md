@@ -14,10 +14,13 @@ metadata:
 
 # Multiple sequence alignment
 
-Turn a path to homologous FASTA records into an auditable alignment.
-Use the eight `easymsa` tools when available. The bundled Python script covers inspection and preferences.
-Use `uvx easymsa-mcp` for local paths and hybrid workflows. The zero-install cloud endpoint
-`https://api.easymsa.cn/mcp` accepts lightweight workflows with pasted data approved for upload.
+Inspect your active toolset first. Choose the interface that can access the input.
+
+- Local or hybrid `easymsa` provides 8 file-based tools via `uvx easymsa-mcp`. Use paths visible to that server.
+- Hosted `easymsa-cloud` at `https://api.easymsa.cn/mcp` provides 5 tools for pasted FASTA. Use only text approved for upload, up to 200,000 characters. Local paths are inaccessible.
+- Standalone [scripts/fasta_qc.py](./scripts/fasta_qc.py) handles local inspection and preferences without an MCP connection. Alignment requires an execution tool.
+
+For confidential requests use the file-based tools with `privacy="local_only"`. This overrides a saved cloud preference and runs once locally even if no default is configured. It leaves the default unchanged.
 
 ## When to Use vs When NOT to Use
 
@@ -38,7 +41,7 @@ If the intended comparison is unclear, establish the locus and downstream analys
 ## First-Use Execution Mode Onboarding (Ask Once, Remember Forever)
 
 Inspection, preparation, local summaries, slices and resuming a job need no backend choice.
-Before the first new execution, check `inspect_fasta` → `preference_status`.
+For file-based execution without `privacy="local_only"`, check `inspect_fasta` → `preference_status`.
 Alternatively call `configure_backend_preference()` or run the following from this skill directory.
 
 ```sh
@@ -64,7 +67,7 @@ A `preference_required` response means execution has not started. It is safe to 
 The default lives in `~/.easymsa-mcp/config.json` or `EASYMSA_CONFIG_PATH`.
 `EASYMSA_DEFAULT_BACKEND` overrides the file when valid.
 Change or reset the saved choice only when requested.
-Use per-call `backend` overrides for one run. Set `privacy="local_only"` for private data.
+Use per-call `backend` overrides for one run. With `privacy="local_only"` use `backend="auto"` or `"local"`.
 A saved local choice never authorizes a silent cloud fallback.
 
 ## Context-Window Safety Rules
@@ -95,6 +98,7 @@ The comparison samples the cohort. A clean sample cannot rule out every strand e
 Confirm orientation before correcting it, and keep the original.
 Use `prepare_fasta(input_path=path, output_path=clean_path)` for routine repairs without custom scripts.
 By default it strips trailing `*`, disambiguates duplicate IDs with numeric suffixes and drops empty rows.
+Choose a fresh output and map path. Use `overwrite=True` only for an intended replacement. Check `warnings` and require at least two rows before alignment.
 Investigate internal stops at the reported ungapped residue before proceeding.
 For confirmed nucleotide strand errors pass `reverse_complement_ids=["sample2", "sample8"]`.
 Use `reverse_complement_ids="auto"` only when correction against the first informative row is appropriate.
@@ -103,7 +107,7 @@ For `cds_hint`, clarify whether a codon-aware workflow is needed before ordinary
 
 ### 2. Route Backend & Algorithm
 
-Resolve the saved preference using the onboarding section above.
+For a private run use `privacy="local_only"` directly. Otherwise follow first-use onboarding above.
 For nucleotide cloud jobs, leave `method="auto"` to use the service's decision tree.
 For protein cloud jobs, `method="auto"` or `"supermuscle"` dispatches to **SuperMUSCLE** (`algorithm=muscle5`).
 The service rejects stop markers. Check the prepared input first.
@@ -124,6 +128,8 @@ Local jobs require `preprocess_mode="audit"` and normal strictness. Filtering ap
 Use `wait=False` or a short `max_wait_seconds` for large jobs.
 The client writes `easymsa_job.json` immediately after HTTP 202.
 Retain its path. Avoid copying the file contents into chat.
+
+Use the local wrapper's `status` for the actions below. Cloud `remote_status` reports worker progress such as `queued`, `preprocessing`, `aligning` and `completed`.
 
 | Result | Action |
 | --- | --- |
@@ -161,13 +167,14 @@ Use a targeted slice to inspect questionable rows or boundaries.
 Reference coordinates are 1-based inclusive and include internal insertion columns.
 Return the alignment and report paths, method and concise QC findings.
 For cloud jobs include the private `viewer_url` for the selected stage.
+Check `input_verification` and keep `stage_alignment_path` for comparisons. Share only the methods summary from `report.md` when a credential-free description is needed.
 If requested, consider ClipKIT or trimAl on a copy and compare sensitivity before phylogenetics.
 Keep the untrimmed alignment, site mask and model settings for downstream IQ-TREE work.
 
 ## High-Signal Gotchas & Post-Alignment Validation Checklist
 
 - [ ] Review strand flags. Reverse complements can distort the progressive guide tree.
-- [ ] Resume `queued` or `aligning` jobs. Never submit a duplicate while a worker is active.
+- [ ] Resume `queued` or `running` jobs. Never submit a duplicate while a worker is active.
 - [ ] Record the actual strategy. MAFFT `--auto` can silently choose a faster mode above 200 rows.
 - [ ] Distinguish the client wait budget from the 1,800 s service ceiling.
 - [ ] Save cloud artifacts locally before the seven-day retention window closes.

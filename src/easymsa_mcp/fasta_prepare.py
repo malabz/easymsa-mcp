@@ -119,12 +119,14 @@ def prepare_fasta(
     drop_empty: bool = True,
     strip_gaps: bool = False,
     id_map_path: str | None = None,
+    overwrite: bool = False,
 ) -> dict:
     """Write a separate FASTA locally without a backend preference.
 
     Strip terminal stops, disambiguate IDs and drop empty rows by default.
     For nucleotide strand repair, specify original IDs or use 'auto' to check
     all rows against the first informative sequence. Changes produce an ID map.
+    Set overwrite=True to replace an existing output and its provenance map.
     """
     source = Path(input_path).expanduser().absolute()
     target = Path(output_path).expanduser().absolute()
@@ -139,6 +141,19 @@ def prepare_fasta(
         raise ValueError("id_map_path must differ from both input and output paths.")
     if target.is_dir() or target.name.lower().endswith((*TAR_SUFFIXES, ".zip")):
         raise ValueError("Choose a plain FASTA output file or use .gz, .xz or .bz2.")
+    if not overwrite:
+        if target.exists():
+            raise ValueError(
+                f"Output file '{target}' already exists. "
+                "Choose a new output path or pass --overwrite (overwrite=True)."
+            )
+        if mapping.exists():
+            raise ValueError(
+                f"Provenance map '{mapping}' already exists. "
+                "Choose a new output path or pass --overwrite (overwrite=True)."
+            )
+    if mapping.is_dir():
+        raise ValueError(f"Provenance map '{mapping}' must be a file path.")
     auto = reverse_complement_ids == "auto"
     requested = set()
     if reverse_complement_ids is not None and not auto:
@@ -169,6 +184,7 @@ def prepare_fasta(
             "gaps_stripped": 0,
             "reverse_complemented_count": 0,
             "reverse_complemented_ids": [],
+            "warnings": [],
         }
 
         def prepared():
@@ -223,4 +239,11 @@ def prepare_fasta(
             _change_log(mapping, result, requested=id_map_path is not None) as log,
         ):
             write_fasta(stage, prepared())
+            if result["written_records"] < 2:
+                result["warnings"].append(
+                    f"Only {result['written_records']} sequence(s) remain after preparation; "
+                    "alignment requires at least 2 sequences."
+                )
+        if overwrite and result["id_map_path"] is None:
+            mapping.unlink(missing_ok=True)
     return result

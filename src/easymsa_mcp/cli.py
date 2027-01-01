@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import get_args
 
 from . import __version__
+from .bundle import format_dimensions, sha256
+from .cloud_client import poll_progress
 from .config import BACKENDS
 from .models import BackendChoice, Method, Pattern, Preprocess, Stage, Strictness
 from .workflows import TOOLS
@@ -49,6 +51,7 @@ def _parser():
         sub.add_argument(
             "--json", action="store_true", help="Machine-readable result, no interactive prompts"
         )
+        sub.add_argument("-v", "--verbose", action="store_true", help="Include full diagnostics")
         if name == "config":
             group = sub.add_mutually_exclusive_group()
             group.add_argument("--default-backend", choices=BACKENDS)
@@ -61,8 +64,15 @@ def _parser():
             sub.add_argument("--demo", action="store_true")
             sub.add_argument("--sample-pairs", type=int, default=200)
         if name in ("prepare", "slice"):
-            sub.add_argument("--output", "--output-path", "-o", dest="output_path", required=True)
+            sub.add_argument(
+                "--output", "--output-path", "-o", dest="output_path", metavar="FILE", required=True
+            )
         if name == "prepare":
+            sub.add_argument(
+                "--overwrite",
+                action="store_true",
+                help="Replace an existing FASTA and provenance map",
+            )
             for flag, help_text in (
                 ("strip-terminal-stops", "Remove trailing * markers, including before gaps"),
                 ("deduplicate-ids", "Give repeated IDs unique numeric suffixes"),
@@ -90,11 +100,16 @@ def _parser():
                 help="Check the full nucleotide cohort",
             )
         if name in ("align", "refine", "status"):
-            sub.add_argument("--output-dir", "-o", required=True)
+            sub.add_argument("--output-dir", "-o", metavar="DIR", required=True)
             sub.add_argument(
                 "--decompress-fasta", action=argparse.BooleanOptionalAction, default=True
             )
         if name in ("align", "refine"):
+            sub.add_argument(
+                "--expected-input-sha256",
+                metavar="SHA256",
+                help="Abort before execution if the input differs from the original run",
+            )
             sub.add_argument("--backend", choices=get_args(BackendChoice), default="auto")
             sub.add_argument(
                 "--save-preference-and-run",
@@ -145,6 +160,103 @@ def _parser():
     return parser
 
 
+def _invoke(command: str, args: dict, expected: str | None) -> dict:
+    if expected is not None:
+        source = Path(args["input_path"]).expanduser()
+        try:
+            actual = sha256(source)
+        except OSError as exc:
+            message = f"Cannot verify the original input SHA-256 for '{source}'. {exc}"
+        else:
+            if actual == expected.lower():
+                return COMMANDS[command](**args)
+            message = (
+                f"Input file SHA-256 changed since the original run for '{source}'. "
+                "Restore the original input or start a new run."
+            )
+        return {"status": "error", "code": "INPUT_CHANGED", "message": message}
+    return COMMANDS[command](**args)
+
+
+def _prompt_backend() -> str:
+    print(
+        "No execution has started and no files were uploaded. Choose your default backend once:\n"
+        "  1) easymsa_cloud — Upload to EasyMSA (https://easymsa.cn) for managed alignment "
+        "and interactive browser viewer\n"
+        "  2) local         — Run installed command-line aligners offline on this machine\n"
+        "Press Enter to cancel (reset later anytime with: easymsa-mcp config --reset).",
+        file=sys.stderr,
+    )
+    try:
+        answer = input("").strip()
+    except EOFError:
+        return ""
+    return {"1": "easymsa_cloud", "2": "local"}.get(answer, answer)
+
+
+def _progress(status: str, elapsed: float) -> None:
+    print(
+        f"[easymsa] waiting: remote_status={status} ({elapsed:.0f}s elapsed)...",
+        file=sys.stderr,
+    )
+
+
+def _print_field(key: str, value) -> None:
+    if value is None:
+        return
+    if isinstance(value, (dict, list)):
+        value = json.dumps(value, ensure_ascii=False, indent=2)
+    print(f"{key.replace('_', ' ').capitalize()}    {value}")
+
+
+def _print_human(command: str, result: dict, verbose: bool) -> None:
+    if result.get("status") == "preference_required":
+        print(
+            "Status    preference_required (no alignment started; no data uploaded)\n"
+            "Configure your default backend once by running one of:\n"
+            "  easymsa-mcp config --default-backend easymsa_cloud\n"
+            "  easymsa-mcp config --default-backend local"
+        )
+        return
+    if (
+        not verbose
+        and result.get("status") == "error"
+        and "backend" not in result
+        and result.get("message")
+    ):
+        _print_field("error", result["message"])
+        return
+    fields = dict(result)
+    if command == "inspect" and "sequence_count" in fields:
+        fields.pop("n", None)
+    if command in ("align", "refine", "status"):
+        for key in (
+            "status",
+            "backend",
+            "method",
+            "stage",
+            "runtime_seconds",
+            "alignment_path",
+            "report_path",
+            "viewer_url",
+            "remote_status",
+            "job_file",
+            "stage_alignment_path",
+            "input_verification",
+            "fallback_reason",
+            "code",
+            "message",
+            "failure",
+        ):
+            _print_field(key, fields.pop(key, None))
+        if dimensions := format_dimensions(result.get("summary", {})):
+            _print_field("output", dimensions)
+        if not verbose:
+            return
+    for key, value in fields.items():
+        _print_field(key, value)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = _parser()
     args = vars(parser.parse_args(argv))
@@ -156,6 +268,8 @@ def main(argv: list[str] | None = None) -> int:
         serve(**transport)
         return 0
     machine = args.pop("json")
+    verbose = args.pop("verbose")
+    expected = args.pop("expected_input_sha256", None)
     if command == "prepare" and args["reverse_complement_ids"] == ["auto"]:
         args["reverse_complement_ids"] = "auto"
     if command == "align":
@@ -176,25 +290,22 @@ def main(argv: list[str] | None = None) -> int:
             if demo
             else path or args["input_path"]
         )
-    result = COMMANDS[command](**args)
-    if result.get("status") == "preference_required" and not machine and sys.stdin.isatty():
-        for key, explanation in result["options"].items():
-            print(f"{key} — {explanation}", file=sys.stderr)
-        try:
-            answer = input("Choose the default once (easymsa_cloud or local) > ").strip()
-        except EOFError:
-            answer = ""
-        if answer in BACKENDS:
-            saved = COMMANDS["config"](default_backend=answer)
-            result = COMMANDS[command](**args) if saved.get("configured") else saved
+    token = poll_progress.set(_progress if not machine and sys.stderr.isatty() else None)
+    try:
+        result = _invoke(command, args, expected)
+        if result.get("status") == "preference_required" and not machine and sys.stdin.isatty():
+            chosen = _prompt_backend()
+            if chosen in BACKENDS:
+                result = COMMANDS["config"](default_backend=chosen)
+                if result.get("configured"):
+                    print(f"Saved default backend: {chosen}", file=sys.stderr)
+                    result = _invoke(command, args, expected)
+    finally:
+        poll_progress.reset(token)
     if machine:
         print(json.dumps(result, allow_nan=False))
     else:
-        for key, value in result.items():
-            if value is not None:
-                if isinstance(value, (dict, list)):
-                    value = json.dumps(value, ensure_ascii=False, indent=2)
-                print(f"{key.replace('_', ' ').capitalize()}    {value}")
+        _print_human(command, result, verbose)
     if result.get("status") == "preference_required":
         return 2
     return int(result.get("status") in ("error", "failed", "expired", "cancelled", "canceled"))

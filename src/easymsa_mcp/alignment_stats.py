@@ -26,13 +26,17 @@ _MAX_TILE_WIDTH = 65536
 
 def _uniform_rows(path: str):
     width = None
-    for record in read_fasta(path):
+    for number, record in enumerate(read_fasta(path), 1):
         if width is None:
             width = len(record.sequence)
             if not width:
                 raise ValueError("An alignment must contain at least one column.")
         elif len(record.sequence) != width:
-            raise ValueError("Alignment rows must have uniform length.")
+            raise ValueError(
+                f"Alignment rows must have uniform length. Record {number} ('{record.id}') has "
+                f"length {len(record.sequence)}, first row length {width}. "
+                "Run 'easymsa-mcp align' first if the sequences are unaligned."
+            )
         yield record
     if width is None:
         raise ValueError("The alignment contains no records.")
@@ -377,6 +381,11 @@ def extract_subalignment(
 ) -> dict:
     """Select IDs or an ID regex and 1-based inclusive columns or ungapped reference coordinates."""
     target = Path(output_path).expanduser().absolute()
+    if target.is_dir():
+        raise ValueError(
+            f"Output path '{target}' is a directory; provide an output file path such as "
+            f"'{target / 'slice.fasta'}'."
+        )
     if target.resolve() == Path(input_path).expanduser().resolve():
         raise ValueError("Use a different output path to preserve the input.")
     if sequence_ids is not None and id_regex is not None:

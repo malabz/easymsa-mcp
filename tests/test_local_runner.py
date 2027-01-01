@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from easymsa_mcp.fasta_stream import read_fasta
-from easymsa_mcp.local_runner import build_command
+from easymsa_mcp.local_runner import build_command, run_local
 from easymsa_mcp.server import configure_backend_preference, refine_alignment, run_msa
 
 
@@ -137,6 +137,7 @@ def test_mafft_params_and_thread_precedence(tmp_path, binary, fasta):
     )
     assert result["status"] == "completed" and result["threads"] == 3
     assert result["command"][2:] == [
+        "--nuc",
         "--globalpair",
         "--maxiterate",
         "500",
@@ -163,7 +164,7 @@ def test_mafft_modes(n, params, options):
     cmd, stdout = build_command(
         "mafft", "mafft", n, 3, "local_then_global", algorithm_params=params
     )
-    assert stdout and cmd == ["mafft", *options, "--thread", "3", "input.fasta"]
+    assert stdout and cmd == ["mafft", "--amino", *options, "--thread", "3", "input.fasta"]
 
 
 @pytest.mark.parametrize(
@@ -264,10 +265,13 @@ def test_failed_process_never_replaces_alignment(fasta, binary, tmp_path, code, 
     binary(content=code)
     existing = tmp_path / "aligned.fasta"
     existing.write_bytes(b"old")
-    result = run_msa(
-        fasta("ACG", "ACT"), str(tmp_path), timeout_seconds=0.3 if "sleep" in code else 8
-    )
-    assert result["status"] == "error" and expected in result["message"]
+    source = fasta("ACG", "ACT")
+    timeout = 0.3 if "sleep" in code else 8
+    result = run_msa(source, str(tmp_path), timeout_seconds=timeout)
+    assert result["status"] == "error" and "already contains alignment results" in result["message"]
+    # Exercise failed subprocesses below the workflow's existing-output guard.
+    with pytest.raises(ValueError, match=expected):
+        run_local(Path(source), tmp_path, "mafft", timeout_seconds=timeout)
     assert existing.read_bytes() == b"old"
 
 

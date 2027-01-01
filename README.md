@@ -4,7 +4,7 @@
 
 Inspect, prepare, align, refine and audit homologous FASTA files through eight MCP tools, a command-line interface or a [portable agent skill](./skills/multiple-sequence-alignment/SKILL.md). Large sequences stay in files. Tools return bounded QC summaries, artifact paths and private viewer links.
 
-**You choose the execution backend once.** The local package can inspect and prepare files before you choose. The first new alignment or refinement waits for your choice. Further `auto` runs reuse it.
+**You choose the execution backend once.** The local package can inspect and prepare files before you choose. Subsequent `auto` runs reuse your choice. For a private run, `--privacy local_only` works even before you set a default.
 
 | Backend | What happens to the data | When to use it |
 | --- | --- | --- |
@@ -25,14 +25,21 @@ easymsa-mcp config --json
 
 The demo has 12 synthetic DNA records, with lengths from 317 to 325 bases. Inspection needs no aligner and makes no network request. For a standalone check with no third-party packages, run `python skills/multiple-sequence-alignment/scripts/fasta_qc.py --demo --json`.
 
-From a local checkout with uv, use `uvx --from . easymsa-mcp inspect --demo --json`. The package-name commands below use the published distribution once available. Before publication, use the absolute path to the installed `easymsa-mcp` executable in your MCP client's configuration and omit the `uvx` arguments.
+From a local checkout with uv, use `uvx --from . easymsa-mcp inspect --demo --json`. With the published package, use `uvx easymsa-mcp inspect --demo --json`. If PyPI or your mirror does not yet have the package, run directly from GitHub or install it with pip.
+
+```sh
+uvx --from git+https://github.com/malabz/easymsa-mcp easymsa-mcp inspect --demo --json
+python -m pip install "git+https://github.com/malabz/easymsa-mcp.git"
+```
+
+For an MCP server, omit `inspect --demo --json` from the GitHub command. After a pip installation, you can also configure the absolute path to the installed `easymsa-mcp` executable.
 
 ## First use and privacy
 
-- An interactive terminal asks once on the first `align` or `refine`. MCP and noninteractive or `--json` calls return `status="preference_required"` with both options. They neither execute nor upload.
+- With default privacy and no saved choice, an interactive terminal asks once on the first `align` or `refine`. MCP and noninteractive or `--json` calls return `status="preference_required"` with both options. They neither execute nor upload.
 - An agent should ask the user once, call `configure_backend_preference(default_backend=...)` with the answer, then retry the original tool. An explicit first choice can also be saved with `--backend local --save-preference-and-run` or its cloud equivalent.
 - `config --default-backend local` or `config --default-backend easymsa_cloud` saves the choice atomically in `~/.easymsa-mcp/config.json` with a UTC timestamp. `config --reset` removes the file.
-- `--backend` changes a single run once configured. Use `--privacy local_only` to force local execution regardless of the saved default. A local-only run never falls back to cloud.
+- `--backend` changes a single run once configured. Use `--privacy local_only` (MCP `privacy="local_only"`) to run once offline with or without a saved default. This leaves the default unchanged and rules out cloud fallback. Explicit `--backend easymsa_cloud` conflicts with local-only privacy.
 - Proteins on `easymsa_cloud` run via **[SuperMUSCLE](https://github.com/pinglu-zhang/SuperMUSCLE)** (`algorithm=muscle5`, auto-selecting `-align` or `-super5`). Requesting local-only protein engines (`mafft`, `muscle`, `clustalo`) while defaulted to cloud falls back to local binaries when installed unless `--no-allow-protein-local-fallback` is set. Neither result changes the saved default.
 
 The configuration belongs to the operating-system account running the MCP process. Give different users separate processes and config paths. Review the configured destination before using private data. Job handles, viewer links and reports contain access tokens. Store run directories privately and keep them out of version control.
@@ -74,7 +81,13 @@ For Streamable HTTP use `easymsa-mcp serve --transport streamable-http --host 12
 
 ### Install the skill
 
-Once the repository is accessible to the installer, run `npx skills add malabz/easymsa-mcp`. For an offline checkout copy [the complete skill directory](./skills/multiple-sequence-alignment/) to your agent's skills folder. The [usage guide](./skills/multiple-sequence-alignment/usage-guide.md) includes example prompts and a standalone inspector. Skill installation alone does not install aligner binaries.
+Run `npx skills add malabz/easymsa-mcp` interactively. For a non-interactive Codex installation, use the following command and replace `codex` with `claude-code` or `cursor` for those agents.
+
+```sh
+npx --yes skills add malabz/easymsa-mcp --agent codex -y
+```
+
+For an offline checkout copy [the complete skill directory](./skills/multiple-sequence-alignment/) to your agent's skills folder. The [usage guide](./skills/multiple-sequence-alignment/usage-guide.md) includes example prompts and a standalone inspector. Skill installation alone does not install aligner binaries.
 
 ## CLI workflow
 
@@ -90,7 +103,7 @@ easymsa-mcp slice run-01/aligned.fasta --reference-id sample1 --ref-start 10 --r
 easymsa-mcp refine run-01/aligned.fasta -o refined-01 --realign-pattern local_then_global
 ```
 
-Use `--no-wait` to return after cloud acceptance. A process exit code of 0 includes accepted or pending jobs. Check `status` in JSON for completion. Exit 2 indicates a missing preference or command-line usage error, and exit 1 indicates a failed operation. Each command has `--help`.
+Use `--no-wait` to return after cloud acceptance. A process exit code of 0 includes accepted or pending jobs. Check `status` in JSON for completion. Exit 2 indicates a missing preference or command-line usage error, and exit 1 indicates a failed operation. Use `-v` or `--verbose` for full diagnostics in human output. Each command has `--help`.
 
 Standalone cloud refinement requires 2–2,000 equal-width rows with unique IDs, at most 30,000 columns and at most 1,000,000 cells. Each row needs a residue. Only `ACGTU-` is allowed, without mixing T and U. See the [HTTP protocol](./skills/multiple-sequence-alignment/references/easymsa-cloud-protocol.md) for full request fields, stages and diagnostic states.
 
@@ -107,6 +120,8 @@ easymsa-mcp prepare cohort.fa -o checked.fa --auto-reverse-complement --id-map-p
 By default, preparation removes terminal `*` markers, drops empty or all-gap rows and gives repeated IDs unique suffixes such as `.2` and `.3`. Descriptions are preserved. Disable individual changes with `--no-strip-terminal-stops`, `--no-drop-empty` or `--no-deduplicate-ids`. Use `--strip-gaps` only when you want unaligned sequences. An internal stop reports the ID and 1-based ungapped position. `--allow-internal-stops` retains it for review. Cloud SuperMUSCLE rejects any remaining `*`.
 
 For nucleotides, pass confirmed original IDs or set `reverse_complement_ids="auto"` to check **every** row against the first informative reference using the inspector's 7-mer rule. Verify the reference orientation first. Changes produce `<output>.map.json` with a summary and one entry per modified record. An explicit `--id-map-path` writes the map even if nothing changed.
+
+Preparation protects both the FASTA and its provenance map by default. Use `--overwrite` (MCP `overwrite=True`) for intentional replacement. If the new preparation needs no map, it removes the previous default map after writing the FASTA. Check `warnings` if fewer than two records remain.
 
 ### Local algorithm options
 
@@ -140,7 +155,9 @@ Local SuperMUSCLE (`muscle5` is an alias) and MUSCLE accept `auto`, `align` and 
 - Cloud uploads automatically gzip plain inputs larger than 32 KiB. Temporary gzip files use the output directory's disk. The client writes `easymsa_job.json` immediately after HTTP 202. A wait timeout leaves the job resumable. Use `status` for an existing job. The worker ceiling is 1,800 seconds and cloud retention is seven days.
 - Local tools run without a shell in a temporary directory. The runner restores full headers and verifies every ungapped sequence before publishing output.
 - The two-pass audit stores column counts and per-row rates. It reports `per_sequence_mismatch_summary` and uses the median and median absolute deviation (MAD) to flag unusual rows, with separate nucleotide and protein thresholds. All-gap columns are omitted from conservation and entropy means. ID filtering preserves file order. Only slices of at most 25 rows and 120 columns include an inline preview.
-- Completed jobs produce `aligned.fasta`, plus `aligned.fasta.gz` for cloud runs. Use `--no-decompress-fasta` for gzip only. Each run writes `alignment_report.json` with SHA-256 hashes, provenance and timing, `report.md` and `reproduce.sh`. The shell script uses a separate replay directory by default. Running a cloud replay submits a new job. For an imported handle without input provenance it resumes the original job.
+- Completed jobs produce `aligned.fasta`, plus `aligned.fasta.gz` for cloud runs. Downloads also keep stage copies such as `aligned.initial.fasta` and `aligned.refined.fasta` with their gzip files. Use `--no-decompress-fasta` for gzip only. In audit mode the client verifies ungapped sequences against the unchanged local input before publishing a download. Check `input_verification` for skipped checks.
+- Each run writes `alignment_report.json` with SHA-256 hashes, provenance, runtime and a separate UTC report timestamp. The final methods paragraph of `report.md` excludes private links. Keep the rest of the report private.
+- `reproduce.sh` checks the original input SHA-256 before execution or upload and uses a separate replay directory by default. Running a cloud replay submits a new job. For an imported handle without input provenance it resumes the original job.
 
 Read [the architecture](./docs/ARCHITECTURE.md) for measurement definitions and [troubleshooting](./skills/multiple-sequence-alignment/references/troubleshooting.md) for common failures.
 

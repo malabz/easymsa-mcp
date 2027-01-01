@@ -112,6 +112,7 @@ class FastaInspectionReport(BaseModel):
     model_config = ConfigDict(extra="allow")
     n: int = Field(ge=0)
     alphabet: Literal["dna", "rna", "protein", "empty", "mixed_or_invalid"]
+    mixed_t_u: bool = False
     lengths: Distribution
     duplicate_count: int
     empty_rows: int

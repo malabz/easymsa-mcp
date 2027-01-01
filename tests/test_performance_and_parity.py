@@ -54,7 +54,12 @@ def test_strand_preparation_parity(tmp_path, compare, rna):
     def process():
         info = qc.inspect_fasta(source)
         result = prepare_fasta(
-            source, target, reverse_complement_ids="auto", strip_gaps=True, id_map_path=mapping
+            source,
+            target,
+            reverse_complement_ids="auto",
+            strip_gaps=True,
+            id_map_path=mapping,
+            overwrite=True,
         )
         return info, result, target.read_bytes(), mapping.read_bytes()
 
@@ -71,8 +76,8 @@ def test_protein_cleanup_parity(tmp_path, fasta, compare):
 
     def process():
         with pytest.raises(ValueError, match="requires nucleotide"):
-            prepare_fasta(source, target, reverse_complement_ids="auto")
-        result = prepare_fasta(source, target, strip_gaps=True)
+            prepare_fasta(source, target, reverse_complement_ids="auto", overwrite=True)
+        result = prepare_fasta(source, target, strip_gaps=True, overwrite=True)
         return (
             qc.inspect_fasta(source),
             result,
@@ -211,7 +216,13 @@ def test_full_and_partial_batches_reuse_storage(width, monkeypatch):
     [
         ("", "The alignment contains no records."),
         (">empty\n", "An alignment must contain at least one column."),
-        (">x\nA\n>y\nGC\n", "Alignment rows must have uniform length."),
+        (
+            ">x\nA\n>y\nGC\n",
+            (
+                "Alignment rows must have uniform length. Record 2 ('y') has length 2, "
+                "first row length 1. Run 'easymsa-mcp align' first if the sequences are unaligned."
+            ),
+        ),
         (">x\nAßG\n", "Alignment contains non-ASCII residues."),
         (">x\nACG\n>y\nÅCG\n", "Alignment contains non-ASCII residues."),
     ],

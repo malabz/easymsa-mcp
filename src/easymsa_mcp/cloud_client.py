@@ -4,9 +4,14 @@ from __future__ import annotations
 
 import gzip
 import json
+import math
 import shutil
 import time
-from contextlib import contextmanager
+from collections import Counter
+from collections.abc import Callable
+from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
+from datetime import datetime
 from pathlib import Path
 from typing import get_args
 from urllib.parse import quote
@@ -14,10 +19,15 @@ from uuid import uuid4
 
 import httpx
 
-from .bundle import JOB_FILE, write_bundle
+from .bundle import JOB_FILE, residue_digest, sha256, write_bundle
 from .config import Settings, atomic_path, write_json
 from .fasta_stream import read_fasta, upload_stream
 from .models import PATTERNS, CloudSubmission, JobCredentials, Pattern, Stage
+
+# CLI calls can opt into polling updates without exposing callbacks to MCP clients.
+poll_progress: ContextVar[Callable[[str, float], None] | None] = ContextVar(
+    "poll_progress", default=None
+)
 
 
 class CloudError(Exception):
@@ -46,7 +56,11 @@ def validate_protein_cloud_input(input_path: str | Path) -> None:
     for count, row in enumerate(read_fasta(input_path), 1):
         seq = row.sequence.upper()
         if "*" in seq:
-            raise ValueError(f"EasyMSA SuperMUSCLE rejects stop markers (*) in record '{row.id}'.")
+            raise ValueError(
+                f"EasyMSA SuperMUSCLE rejects stop markers (*) in record '{row.id}'. "
+                "Run 'easymsa-mcp prepare <input> -o clean.faa' (or prepare_fasta) to strip "
+                "trailing stop markers and review the .map.json file."
+            )
         bad = set(seq) - allowed
         if bad:
             raise ValueError(
@@ -76,7 +90,11 @@ def validate_realign_input(input_path: str | Path, *, trial_limits: bool = True)
         if width is None:
             width = len(seq)
         if width != len(seq):
-            raise ValueError("ReAlign-N requires equal column counts.")
+            raise ValueError(
+                f"ReAlign-N requires equal column counts. Record {n} ('{row.id}') has "
+                f"length {len(seq)}, first row length {width}. "
+                "Run 'easymsa-mcp align' first if the sequences are unaligned."
+            )
         if trial_limits and (n > 2000 or width > 30000 or n * width > 1000000):
             raise ValueError(
                 "ReAlign-N trial limits are 2000 rows, 30000 columns and 1000000 cells."
@@ -90,11 +108,21 @@ def _compact(value, depth=0):
     if depth > 4:
         return "[omitted]"
     if isinstance(value, dict):
-        return {
+        compact = {
             str(k)[:100]: _compact(v, depth + 1)
             for k, v in list(value.items())[:24]
             if k.lower() not in {"sequence", "sequences", "alignment", "fasta", "token"}
         }
+        alignment = value.get("alignment")
+        if isinstance(alignment, dict):
+            dimensions = {
+                k: alignment[k]
+                for k in ("sequenceCount", "alignmentLength", "gapPercentage")
+                if type(alignment.get(k)) in (int, float)
+            }
+            if dimensions:
+                compact["alignment"] = dimensions
+        return compact
     if isinstance(value, list):
         return [_compact(v, depth + 1) for v in value[:8]]
     if isinstance(value, str):
@@ -107,6 +135,59 @@ def _summary(value: dict) -> dict:
     if len(json.dumps(compact)) > 10000:
         return {"truncated": True, "fields": list(compact)[:24]}
     return compact
+
+
+def _completed_runtime(state: dict, saved: dict, directory: Path) -> float:
+    """Prefer the server clock, then the first observation of completion."""
+    start, end = state.get("startedAt"), state.get("completedAt")
+    if isinstance(start, str) and isinstance(end, str):
+        try:
+            started = datetime.fromisoformat(start.replace("Z", "+00:00"))
+            completed = datetime.fromisoformat(end.replace("Z", "+00:00"))
+            if completed >= started:
+                return round((completed - started).total_seconds(), 4)
+        except (ValueError, TypeError):
+            pass  # Malformed timestamps or incompatible time zones.
+    elapsed = saved.get("completed_runtime_seconds")
+    if elapsed is None:
+        try:
+            previous = json.loads((directory / "alignment_report.json").read_text(encoding="utf-8"))
+            if isinstance(previous, dict):
+                elapsed = previous.get("runtime_seconds")
+        except (OSError, ValueError):
+            pass
+    if isinstance(elapsed, (int, float)) and math.isfinite(elapsed) and elapsed >= 0:
+        return float(elapsed)
+    now = time.time()
+    return round(max(0.0, now - (saved.get("provenance") or {}).get("started_at", now)), 4)
+
+
+def _residue_counts(path: Path) -> Counter[bytes]:
+    return Counter(residue_digest(row.sequence) for row in read_fasta(path))
+
+
+def _verify_download(saved: dict, alignment: Path) -> str:
+    """Check residue multiplicities before publishing any file, allowing row reordering."""
+    provenance = saved.get("provenance") or {}
+    mode = saved.get("preprocess_mode")
+    if mode == "filter" or (mode is None and "filter" in provenance.get("cli_arguments", [])):
+        return "skipped_filter_mode"
+    if not provenance.get("input_path"):
+        return "no_local_input"
+    source = Path(provenance["input_path"])
+    expected = provenance.get("input_sha256")
+    try:
+        if not source.is_file() or (expected and sha256(source) != expected):
+            return "no_local_input"
+        original = _residue_counts(source)
+    except OSError:
+        return "no_local_input"
+    if original != _residue_counts(alignment):
+        raise CloudError(
+            "INTEGRITY_MISMATCH",
+            "Downloaded cloud alignment did not match the original ungapped input sequences.",
+        )
+    return "verified"
 
 
 def _check(response: httpx.Response) -> None:
@@ -261,9 +342,18 @@ class EasyMSAClient:
                 "supermuscle"
                 if fields.get("algorithm") == "muscle5"
                 else fields.get("algorithm", "realign_n"),
+                preprocess_mode=fields.get("preprocess_mode", "audit"),
             )
 
-    def save_job(self, directory: Path, job: JobCredentials, metadata: dict, method: str) -> dict:
+    def save_job(
+        self,
+        directory: Path,
+        job: JobCredentials,
+        metadata: dict,
+        method: str,
+        *,
+        preprocess_mode: str = "audit",
+    ) -> dict:
         urls = job_urls(self.settings.frontend_base_url, job.jobId, job.token)
         saved = {
             **job.model_dump(),
@@ -272,6 +362,7 @@ class EasyMSAClient:
             "viewerUrl": urls["viewer_url"],
             "api_base_url": self.settings.api_base_url,
             "method": method,
+            "preprocess_mode": preprocess_mode,
             "provenance": metadata,
         }
         write_json(directory / JOB_FILE, saved)
@@ -312,10 +403,21 @@ class EasyMSAClient:
         return details
 
     def download_alignment(
-        self, job: JobCredentials, directory: Path, stage: Stage, decompress: bool
+        self,
+        job: JobCredentials,
+        directory: Path,
+        stage: Stage,
+        decompress: bool,
+        *,
+        saved: dict | None = None,
     ) -> dict:
+        if stage not in get_args(Stage):
+            raise ValueError("Unknown result stage.")
         compressed, plain = directory / "aligned.fasta.gz", directory / "aligned.fasta"
-        with atomic_path(compressed) as stage_file:
+        stage_gz = directory / f"aligned.{stage}.fasta.gz"
+        stage_plain = directory / f"aligned.{stage}.fasta"
+        with ExitStack() as files:
+            stage_file = files.enter_context(atomic_path(compressed))
             with self.http.stream(
                 "GET",
                 self._endpoint(job.jobId) + "/download/alignment/gz",
@@ -325,18 +427,26 @@ class EasyMSAClient:
                 with stage_file.open("wb") as out:
                     for chunk in response.iter_bytes():
                         out.write(chunk)
+            selected = files.enter_context(atomic_path(plain)) if decompress else stage_file
             with gzip.open(stage_file, "rb") as src:
                 if not src.peek(1).lstrip().startswith((b">", b"\xef\xbb\xbf>")):
                     raise ValueError("Downloaded file does not contain FASTA.")
                 if decompress:
-                    with atomic_path(plain) as temp, temp.open("wb") as dst:
+                    with selected.open("wb") as dst:
                         shutil.copyfileobj(src, dst, 1024 * 1024)
-                else:
+                verification = _verify_download(saved or {}, selected)
+                if not decompress and verification != "verified":
+                    # Without a FASTA comparison, still read through the gzip trailer.
                     while src.read(1024 * 1024):
                         pass
+            shutil.copy2(stage_file, files.enter_context(atomic_path(stage_gz)))
+            if decompress:
+                shutil.copy2(selected, files.enter_context(atomic_path(stage_plain)))
         return {
             "compressed_path": str(compressed),
             "alignment_path": str(plain if decompress else compressed),
+            "stage_alignment_path": str(stage_plain if decompress else stage_gz),
+            "input_verification": verification,
         }
 
     def resume(
@@ -376,7 +486,10 @@ class EasyMSAClient:
             "method": saved.get("method", "auto"),
             **urls,
         }
-        deadline = time.monotonic() + wait_seconds
+        poll_start = time.monotonic()
+        deadline = poll_start + wait_seconds
+        next_update = poll_start
+        progress = poll_progress.get()
         try:
             while True:
                 timeout = (
@@ -394,7 +507,11 @@ class EasyMSAClient:
                     write_json(handle, saved)
                 if status in ("completed", "failed", "expired", "cancelled", "canceled"):
                     break
-                remaining = deadline - time.monotonic()
+                now = time.monotonic()
+                if progress and now - poll_start > 2 and now >= next_update:
+                    progress(status, now - poll_start)
+                    next_update = now + 6
+                remaining = deadline - now
                 if remaining <= 0:
                     return {**result, "status": "running"}
                 time.sleep(min(remaining, self.settings.poll_interval))
@@ -416,20 +533,26 @@ class EasyMSAClient:
                 result["realignment"] = _summary(state["realignment"])
             if status != "completed":
                 return {**result, "status": status, "failure": _summary(state.get("failure") or {})}
+            elapsed = _completed_runtime(state, saved, directory)
+            if saved.get("completed_runtime_seconds") != elapsed:
+                saved["completed_runtime_seconds"] = elapsed
+                write_json(handle, saved)
+            result["runtime_seconds"] = elapsed
             algorithm = state.get("algorithm") or {}
             if isinstance(algorithm, dict):
-                result["method"] = (
-                    algorithm.get("resolvedName") or algorithm.get("name") or result["method"]
-                )
+                resolved = algorithm.get("resolvedName") or algorithm.get("name")
+                if isinstance(resolved, str) and resolved and job.token not in resolved:
+                    result["method"] = resolved
             summary = self.http.get(
                 self._endpoint(job.jobId) + "/results/summary",
                 params={"token": job.token, "stage": stage},
             )
             result["summary"] = _summary(_json(summary))
             result.update(
-                self.download_alignment(job, directory, stage, decompress_fasta), status="completed"
+                self.download_alignment(job, directory, stage, decompress_fasta, saved=saved),
+                status="completed",
             )
-            return write_bundle(directory, saved.get("provenance", {}), result)
+            return write_bundle(directory, saved.get("provenance") or {}, result)
         except CloudError as exc:
             return {
                 **result,

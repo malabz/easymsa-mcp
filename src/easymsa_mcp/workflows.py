@@ -2,11 +2,12 @@
 
 import json
 import math
+import shlex
 import sqlite3
 import time
 from functools import wraps
 from pathlib import Path
-from typing import Literal
+from typing import Literal, get_args
 
 import httpx
 from pydantic import ValidationError, validate_call
@@ -17,7 +18,7 @@ from .cloud_client import CloudError, EasyMSAClient, validate_realign_input
 from .config import Settings, configure_backend_preference
 from .discovery import discover_tools
 from .fasta_prepare import prepare_fasta
-from .local_runner import INSTALL, run_local, select_method
+from .local_runner import install_hint, run_local, select_method
 from .models import (
     BackendChoice,
     FastaInspectionReport,
@@ -31,6 +32,15 @@ from .models import (
 from .qc_router import inspect_fasta
 
 Privacy = Literal["default", "local_only"]
+RUN_ARTIFACTS = (
+    "aligned.fasta",
+    "aligned.fasta.gz",
+    "initial.fasta",
+    "alignment_report.json",
+    "report.md",
+    "reproduce.sh",
+    *(f"aligned.{stage}.fasta{suffix}" for stage in get_args(Stage) for suffix in ("", ".gz")),
+)
 
 
 def structured(fn):
@@ -73,6 +83,51 @@ def preference_required(preference: dict) -> dict:
     }
 
 
+def _check_output(path: Path, directory: Path) -> None:
+    source = path.resolve()
+    if any(source == (directory / name).resolve() for name in (*RUN_ARTIFACTS, JOB_FILE)):
+        raise ValueError("Choose a different output directory to preserve the input.")
+    if (directory / JOB_FILE).exists():
+        raise ValueError(
+            f"An EasyMSA job is already saved in '{directory}'. Resume or inspect it with "
+            f"'easymsa-mcp status -o {shlex.quote(str(directory))}' (or get_msa_job), "
+            "or choose a new output directory."
+        )
+    if any((directory / name).exists() for name in RUN_ARTIFACTS):
+        raise ValueError(
+            f"Output directory '{directory}' already contains alignment results. "
+            f"Review '{directory / 'report.md'}' or choose a new output directory."
+        )
+
+
+def _validate_input(report: FastaInspectionReport) -> None:
+    if report.n == 0:
+        raise ValueError(
+            "Input FASTA contains 0 sequences. Check the file path and FASTA '>' headers."
+        )
+    if report.n == 1:
+        raise ValueError(
+            "Input FASTA contains only 1 sequence; multiple sequence alignment requires "
+            "at least 2 sequences."
+        )
+    if report.empty_rows:
+        raise ValueError(
+            f"Input FASTA contains {report.empty_rows} empty or all-gap sequence(s). "
+            "Run 'easymsa-mcp prepare <input> -o clean.fasta' (or prepare_fasta) "
+            "to remove empty records first."
+        )
+    if report.alphabet in ("empty", "mixed_or_invalid"):
+        if report.mixed_t_u:
+            raise ValueError(
+                "Input mixes DNA 'T' and RNA 'U' residues. Standardize to one nucleotide alphabet "
+                "(inspect with 'easymsa-mcp inspect <input> --json')."
+            )
+        raise ValueError(
+            "Input contains mixed alphabets or unsupported residue symbols. "
+            "Run 'easymsa-mcp inspect <input> --json' to review invalid_count and warnings."
+        )
+
+
 def _execute(
     *,
     input_path: str,
@@ -95,11 +150,13 @@ def _execute(
     preprocess_strictness: Strictness = "normal",
     algorithm_params: dict | None = None,
 ) -> dict:
+    if privacy == "local_only" and backend == "easymsa_cloud":
+        raise ValueError("privacy='local_only' cannot be combined with backend='easymsa_cloud'.")
     pref = configure_backend_preference()
     if not pref["configured"]:
         if save_preference_and_run and backend != "auto":
             pref = configure_backend_preference(backend)
-        else:
+        elif privacy != "local_only":
             return preference_required(pref)
     active = pref["default_backend"] if backend == "auto" else backend
     if privacy == "local_only":
@@ -115,31 +172,17 @@ def _execute(
     started = time.time()
     path = Path(input_path).expanduser().absolute()
     directory = Path(output_dir).expanduser().absolute()
-    if any(
-        path.resolve() == (directory / name).resolve()
-        for name in (
-            "aligned.fasta",
-            "aligned.fasta.gz",
-            "initial.fasta",
-            "report.md",
-            "reproduce.sh",
-            "alignment_report.json",
-            JOB_FILE,
-        )
-    ):
-        raise ValueError("Choose a different output directory to preserve the input.")
-    if (directory / JOB_FILE).exists():
+    _check_output(path, directory)
+    if active == "easymsa_cloud" and {"gpu", "gpu_device"}.intersection(algorithm_params or {}):
         raise ValueError(
-            "An EasyMSA job is already saved here. Resume it or choose another output directory."
+            "GPU options ('gpu' / 'gpu_device') are only supported for local SuperMUSCLE "
+            "(backend='local', method='supermuscle'), not on easymsa_cloud."
         )
-    if refine and active == "easymsa_cloud":
-        validate_realign_input(path)
     qc = inspect_fasta(str(path))
     report = FastaInspectionReport.model_validate(qc)
-    if report.n < 2 or report.empty_rows or report.alphabet in ("empty", "mixed_or_invalid"):
-        raise ValueError(
-            "Provide at least two nonempty homologous rows of one alphabet. Check inspect_fasta warnings."
-        )
+    _validate_input(report)
+    if refine and active == "easymsa_cloud":
+        validate_realign_input(path)
     protein = report.alphabet == "protein"
     if protein and (refine or realign_enabled):
         raise ValueError("ReAlign-N only supports nucleotide alignments.")
@@ -158,7 +201,7 @@ def _execute(
                     "status": "error",
                     "code": "PROTEIN_LOCAL_REQUIRED",
                     "message": f"EasyMSA cloud protein jobs use SuperMUSCLE (method='auto' or 'supermuscle'). Running {method} on proteins requires backend='local'. "
-                    + INSTALL,
+                    + install_hint(method),
                 }
         else:
             method = "muscle5"
@@ -181,6 +224,8 @@ def _execute(
         "--realign-pattern",
         realign_pattern,
     ]
+    if privacy == "local_only":
+        args.extend(["--privacy", privacy])
     if not refine:
         args.extend(
             [
@@ -289,7 +334,7 @@ def run_msa(
     decompress_fasta: bool = True,
     timeout_seconds: float | None = None,
 ) -> dict:
-    """Align FASTA in a fresh directory. Ask once on preference_required and only save an explicit choice. Use local_only for private data. Local SuperMUSCLE accepts mode, gpu, gpu_device and thread in algorithm_params. Resume with get_msa_job."""
+    """Align FASTA in a fresh directory. Ask once on preference_required and only save an explicit choice. Use local_only for private data. Local SuperMUSCLE accepts mode, gpu, gpu_device and thread in algorithm_params. Resume with get_msa_job (CLI: easymsa-mcp status -o DIR)."""
     return _execute(refine=False, **locals())
 
 

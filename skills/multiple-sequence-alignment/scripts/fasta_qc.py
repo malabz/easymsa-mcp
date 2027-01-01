@@ -695,6 +695,7 @@ def inspect_fasta(input_path: str, sample_pairs: int = 200) -> dict:
         "n": n,
         "sequence_count": n,
         "alphabet": alphabet,
+        "mixed_t_u": alphabet == "mixed_or_invalid" and {"T", "U"} <= detector.letters <= NT,
         "lengths": lengths,
         "is_aligned_length_uniform": bool(n and lengths["min"] == lengths["max"]),
         "has_gaps": bool(gaps),

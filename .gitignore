@@ -29,6 +29,13 @@ report.md
 reproduce.sh
 aligned.fasta
 aligned.fasta.gz
+aligned.initial.fasta
+aligned.initial.fasta.gz
+aligned.refined.fasta
+aligned.refined.fasta.gz
+aligned.final.fasta
+aligned.final.fasta.gz
+initial.fasta
 .easymsa-submit.lock
 tmp/
 *.log

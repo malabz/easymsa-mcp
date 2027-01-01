@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import os
 import shutil
 import signal
@@ -14,6 +13,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+from .bundle import residue_digest
 from .cloud_client import validate_realign_input
 from .config import Settings, atomic_path
 from .discovery import PROTEIN_TOOLS, discover_tools
@@ -21,11 +21,24 @@ from .fasta_stream import Record, read_fasta, temporary_index, write_fasta
 from .models import PATTERNS, Pattern, validate_algorithm_params
 
 TOOL = {"halign3": "halign", "fmalign2_mafft": "fmalign2", "muscle5": "supermuscle"}
-INSTALL = (
-    "Install SuperMUSCLE (conda install -c malab -c conda-forge supermuscle; "
-    "https://github.com/pinglu-zhang/SuperMUSCLE) or MAFFT/MUSCLE 5 locally, "
-    "or set EASYMSA_SUPERMUSCLE_BIN / EASYMSA_MAFFT_BIN."
-)
+
+
+def install_hint(method: str) -> str:
+    key = TOOL.get(method, method)
+    if key == "supermuscle":
+        hint = (
+            "Install SuperMUSCLE with 'conda install -c malab -c conda-forge supermuscle' "
+            "(https://github.com/pinglu-zhang/SuperMUSCLE)"
+        )
+    elif key in ("mafft", "muscle", "clustalo"):
+        hint = f"Install {key} with 'conda install -c bioconda {key}'"
+    else:
+        hint = {
+            "halign": "Install HAlign on PATH (Java is required for the HAlign 3 JAR)",
+            "fmalign2": "Install FMAlign2 with its ext directory and MAFFT on PATH",
+            "realign_n": "Install ReAlign-N and MAFFT on PATH",
+        }.get(key, f"Install {key} on PATH")
+    return f"{hint} or set EASYMSA_{key.upper()}_BIN to its executable path."
 
 
 def select_method(method: str, recommended: str, protein: bool, tools: dict) -> str:
@@ -36,14 +49,10 @@ def select_method(method: str, recommended: str, protein: bool, tools: dict) -> 
         method = "halign3"
     elif method == "muscle5":
         method = "supermuscle"
-    if method not in allowed or TOOL.get(method, method) not in tools:
-        if protein:
-            raise ValueError(
-                "Local protein alignment requires supermuscle, mafft, muscle or clustalo. "
-                + INSTALL
-            )
-        key = TOOL.get(method, method)
-        raise ValueError(f"Install {key} on PATH or set EASYMSA_{key.upper()}_BIN. " + INSTALL)
+    if method not in allowed:
+        raise ValueError("Local protein alignment requires supermuscle, mafft, muscle or clustalo.")
+    if TOOL.get(method, method) not in tools:
+        raise ValueError(install_hint(method))
     return method
 
 
@@ -87,7 +96,8 @@ def build_command(
     t = str(threads)
     src, dest = "input.fasta", "result.fasta"
     if method == "mafft":
-        return prefix + _mafft_options(n, params) + ["--thread", t, src], True
+        alphabet = "--amino" if protein else "--nuc"
+        return prefix + [alphabet] + _mafft_options(n, params) + ["--thread", t, src], True
     if method == "minipoa":
         return prefix + [src, "-S", "-t", t, "-r1"], True
     if method in ("supermuscle", "muscle5", "muscle"):
@@ -119,10 +129,6 @@ def build_command(
     return prefix + args, False
 
 
-def _digest(seq: str) -> bytes:
-    return hashlib.sha256(seq.upper().replace("-", "").replace(".", "").encode("ascii")).digest()
-
-
 def _prepare(path: Path, work: Path, db: sqlite3.Connection, refine: bool) -> tuple[int, bool]:
     db.execute(
         "CREATE TABLE records (id TEXT PRIMARY KEY, header TEXT, residues BLOB) WITHOUT ROWID"
@@ -140,7 +146,7 @@ def _prepare(path: Path, work: Path, db: sqlite3.Connection, refine: bool) -> tu
                 seq = seq.replace("U", "T")
             else:
                 seq = seq.replace("-", "")
-            db.execute("INSERT INTO records VALUES (?,?,?)", (key, row.header, _digest(seq)))
+            db.execute("INSERT INTO records VALUES (?,?,?)", (key, row.header, residue_digest(seq)))
             yield Record(key, seq)
 
     write_fasta(work / "input.fasta", normalized())
@@ -158,7 +164,7 @@ def _verified(path: Path, db: sqlite3.Connection, rna: bool):
         raise ValueError("Aligner produced no FASTA output.")
     for row in read_fasta(path):
         found = db.execute("SELECT header,residues FROM records WHERE id=?", (row.id,)).fetchone()
-        if not found or _digest(row.sequence) != found[1]:
+        if not found or residue_digest(row.sequence) != found[1]:
             raise ValueError("Aligner changed IDs or ungapped residues.")
         if width is None:
             width = len(row.sequence)
@@ -243,7 +249,7 @@ def run_local(
     tools = discover_tools()
     key = TOOL.get(method, method)
     if key not in tools:
-        raise ValueError(f"Install {key} on PATH or set EASYMSA_{key.upper()}_BIN.")
+        raise ValueError(install_hint(method))
     timeout = timeout_seconds if timeout_seconds is not None else Settings().local_timeout
     if threads is None:
         threads = (algorithm_params or {}).get("thread", 1)

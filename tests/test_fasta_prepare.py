@@ -72,7 +72,9 @@ def test_internal_stop_position_and_atomic_failure(tmp_path, fasta, strip_gaps):
     target.write_bytes(b"old output")
     mapping.write_bytes(b"old map")
     with pytest.raises(ValueError, match=r"Internal stop codon .*'row2' at residue 5\."):
-        prepare_fasta(source, str(target), id_map_path=str(mapping), strip_gaps=strip_gaps)
+        prepare_fasta(
+            source, str(target), id_map_path=str(mapping), strip_gaps=strip_gaps, overwrite=True
+        )
     assert target.read_bytes() == b"old output"
     assert mapping.read_bytes() == b"old map"
     assert not list(tmp_path.glob(".easymsa-*"))
@@ -82,6 +84,7 @@ def test_internal_stop_position_and_atomic_failure(tmp_path, fasta, strip_gaps):
         id_map_path=str(mapping),
         strip_gaps=strip_gaps,
         allow_internal_stops=True,
+        overwrite=True,
     )
     assert result["terminal_stops_stripped"] == 2
     assert result["id_map_path"] == str(mapping)
@@ -98,7 +101,9 @@ def test_opt_out_and_explicit_empty_map(tmp_path):
     assert result["id_map_path"] is None and not Path(str(target) + ".map.json").exists()
     assert list(read_fasta(target)) == rows
     mapping = tmp_path / "audit" / "map.json"
-    result = prepare_fasta(str(source), str(target), **options, id_map_path=str(mapping))
+    result = prepare_fasta(
+        str(source), str(target), **options, id_map_path=str(mapping), overwrite=True
+    )
     assert json.loads(mapping.read_text(encoding="utf-8")) == {"summary": result, "records": []}
 
 
