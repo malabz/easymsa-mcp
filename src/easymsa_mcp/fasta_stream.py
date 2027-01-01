@@ -3,16 +3,16 @@
 from __future__ import annotations
 
 import bz2
-import codecs
 import gzip
 import io
 import lzma
 import shutil
+import sqlite3
 import tarfile
 import tempfile
 import zipfile
 from collections.abc import Iterable, Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager, suppress
 from pathlib import Path
 from typing import BinaryIO, NamedTuple, TextIO
 
@@ -20,6 +20,8 @@ FASTA_SUFFIXES = (".fa", ".fas", ".fasta", ".fna", ".faa", ".aln")
 TAR_SUFFIXES = (".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz")
 COMPRESSORS = {".gz": gzip.open, ".xz": lzma.open, ".bz2": bz2.open}
 GZIP_THRESHOLD = 32 * 1024
+_WHITESPACE = " \t\r\n\v\f\x1c\x1d\x1e\x1f"
+_WS_STRIP = str.maketrans("", "", _WHITESPACE)
 
 
 class Record(NamedTuple):
@@ -29,6 +31,24 @@ class Record(NamedTuple):
     @property
     def id(self) -> str:
         return self.header.split(None, 1)[0]
+
+
+@contextmanager
+def temporary_index() -> Iterator[sqlite3.Connection]:
+    """Batch FASTA index updates in one transaction on a disposable database."""
+    with closing(sqlite3.connect("")) as db:
+        db.executescript(
+            "PRAGMA synchronous=OFF; PRAGMA journal_mode=MEMORY;"
+            "PRAGMA temp_store=MEMORY; PRAGMA cache_size=-16384;"
+        )
+        with db:
+            yield db
+
+
+class _TarReader(io.BufferedReader):
+    # TextIOWrapper probes seekable(), which some streaming tar readers lack.
+    def seekable(self) -> bool:
+        return False
 
 
 def _members(path: Path) -> Iterator[BinaryIO]:
@@ -45,8 +65,8 @@ def _members(path: Path) -> Iterator[BinaryIO]:
                 if member.isfile() and member.name.lower().endswith(FASTA_SUFFIXES):
                     stream = archive.extractfile(member)
                     if stream is not None:
-                        with stream:
-                            yield stream
+                        with _TarReader(stream) as reader:
+                            yield reader
                 archive.members.clear()
     else:
         opener = COMPRESSORS.get(path.suffix.lower(), open)
@@ -71,7 +91,11 @@ def _records(stream: TextIO) -> Iterator[Record]:
         elif header is None:
             raise ValueError(f"Expected a FASTA header before line {number}.")
         else:
-            parts.append("".join(line.split()))
+            if not line.isascii():
+                line = "".join(line.split())  # Preserve Unicode whitespace handling.
+            elif len(line) < 2048 or any(c in line for c in _WHITESPACE):
+                line = line.translate(_WS_STRIP)
+            parts.append(line)
     if header is not None:
         yield Record(header, "".join(parts))
 
@@ -82,8 +106,12 @@ def read_fasta(path: str | Path) -> Iterator[Record]:
     try:
         for stream in _members(Path(path).expanduser()):
             found = True
-            # Streaming TarExtFile implementations may have no seekable() method.
-            yield from _records(codecs.getreader("utf-8-sig")(stream))
+            with io.TextIOWrapper(stream, encoding="utf-8-sig") as text:
+                # CPython normally asks for only 8 KiB per read1(). Other
+                # implementations can keep their native read size.
+                with suppress(AttributeError):
+                    text._CHUNK_SIZE = 256 * 1024
+                yield from _records(text)
     except (EOFError, zipfile.BadZipFile, tarfile.TarError, lzma.LZMAError, UnicodeError) as exc:
         raise ValueError(f"Unreadable FASTA or archive: {exc}") from exc
     if not found:
@@ -97,7 +125,8 @@ def write_records(stream: TextIO, records: Iterable[Record]) -> None:
 def write_fasta(path: str | Path, records: Iterable[Record]) -> None:
     target = Path(path)
     writer = COMPRESSORS.get(target.suffix.lower(), open)
-    with writer(target, "wt", encoding="utf-8", newline="\n") as stream:
+    options = {"buffering": 1024 * 1024} if writer is open else {}
+    with writer(target, "wt", encoding="utf-8", newline="\n", **options) as stream:
         write_records(stream, records)
 
 

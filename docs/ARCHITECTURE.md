@@ -73,7 +73,11 @@ successful write, preserving the compression suffix.
 for duplicate IDs and exact length quartiles. The alphabet detector recognizes
 IUPAC symbols and a `.faa` protein hint. Inspection estimates similarity from
 distinct unambiguous 7-mers, normalizing U to T for nucleotide comparisons.
-It samples up to 200 pairs by default. Long rows contribute their first and
+Each nucleotide word occupies one bit in a 16,384-bit integer. NumPy builds
+the indices with vectorized shifts. The portable implementation rolls a 14-bit
+index across each unambiguous run. Both compare forward and reverse sets
+with integer intersections and population counts.
+Inspection samples up to 200 pairs by default. Long rows contribute their first and
 last 16,384 ungapped symbols. The [selection guide](../skills/multiple-sequence-alignment/references/algorithm-selection.md)
 explains sampling and method recommendations.
 
@@ -168,7 +172,17 @@ local run retains `initial.fasta` and runs refinement separately.
 ## Alignment QC and artifacts
 
 [alignment_stats.py](../src/easymsa_mcp/alignment_stats.py) builds packed
-column counts in pass one. Hyphens and dots are gaps. Fully conserved columns
+column counts in pass one. NumPy reuses a 16 MiB `uint8` buffer for up to
+2,048 rows and processes tiles of at most 4 MiB to leave room for temporary
+arrays. An oversized single row is viewed directly. Pass two compares bytes
+directly for one or two modes per column. Larger ties use a lookup table
+with compact indices for very wide inputs.
+NumPy sums eight adjacent byte counters per 64-bit addition. The fallback
+packs byte indicators into Python integers. Both widen counts after at most
+255 rows to avoid carrying between columns. Both engines use the same
+ordered counts, floating-point formulas and outlier rules.
+
+Hyphens and dots are gaps. Fully conserved columns
 have one residue in every row. Conservation is the modal fraction among
 non-gaps. Shannon entropy is divided by the log of the larger of the observed
 alphabet size and the baseline (4 for nucleotides, 20 for proteins). All-gap
@@ -178,8 +192,9 @@ as consensus matches.
 Pass two stores a bounded ID and two rates per row. It reports minimum, median,
 mean and maximum for gap fractions and for non-gap mismatch rates. All-gap
 rows have no mismatch rate. If no rows have one, `per_sequence_mismatch_summary`
-contains four zeros. Memory scales with width times observed alphabet size
-plus row count.
+contains four zeros. The 32 MiB chunk budget covers input batches and scratch
+arrays. Separate storage for a FASTA record, column statistics and row rates
+scales with record length, width times observed alphabet size and row count.
 
 ### Adaptive outlier detection
 
@@ -206,7 +221,15 @@ same local metrics.
 
 ## Distribution and verification
 
-The wheel contains the package and demo. The source distribution also includes
+The pure-Python `py3-none-any` wheel contains the package and demo. The
+NumPy dependency marker targets prebuilt wheels for Python 3.10–3.14 on
+Linux x86_64/aarch64, macOS x86_64/arm64 and Windows AMD64, plus Windows
+ARM64 from Python 3.11. Other targets skip NumPy unless the `fast` extra
+is requested. The marker cannot check an individual interpreter's ABI or
+package index. An unavailable import or `EASYMSA_DISABLE_NUMPY=1` selects
+the compiler-free standard-library engine at runtime.
+
+The source distribution also includes
 the skill, manifests, documentation, tests, sync script and CI configuration.
 `tools/sync_skill.py` regenerates the portable standard-library inspector and
 demo. `--check` detects drift. The [CI workflow](../.github/workflows/ci.yml)

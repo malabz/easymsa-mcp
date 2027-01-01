@@ -27,5 +27,15 @@ jobs:
         run: ruff check src tools tests
       - if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.13'
         run: ruff format --check src tools tests
-      - run: pytest -v
-      - run: python -I -S skills/multiple-sequence-alignment/scripts/fasta_qc.py --demo --json
+      - name: Test default NumPy engine
+        run: |
+          python -c "import numpy"
+          pytest -v
+      - name: Test standard-library fallback
+        env:
+          EASYMSA_DISABLE_NUMPY: "1"
+        run: >-
+          pytest -v tests/test_performance_and_parity.py tests/test_fasta_qc_and_router.py
+          tests/test_fasta_prepare.py tests/test_alignment_stats.py tests/test_local_runner.py
+      - name: Run standalone QC without site packages
+        run: python -I -S skills/multiple-sequence-alignment/scripts/fasta_qc.py --demo --json

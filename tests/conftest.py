@@ -11,7 +11,7 @@ from easymsa_mcp.discovery import BINARIES
 @pytest.fixture(autouse=True)
 def isolated(tmp_path, monkeypatch):
     for key in list(os.environ):
-        if key.startswith("EASYMSA_"):
+        if key.startswith("EASYMSA_") and key != "EASYMSA_DISABLE_NUMPY":
             monkeypatch.delenv(key)
     monkeypatch.setenv("EASYMSA_CONFIG_PATH", str(tmp_path / "prefs" / "config.json"))
     for key in BINARIES:

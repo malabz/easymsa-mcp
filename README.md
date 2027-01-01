@@ -15,6 +15,8 @@ Inspect, prepare, align, refine and audit homologous FASTA files through eight M
 
 Python 3.10+ is required. MCP 1.x provides compatibility on Python 3.10. The server also supports the MCP 2.x SDK on compatible Python releases.
 
+EasyMSA ships as a pure-Python `py3-none-any` wheel. On mainstream 64-bit Linux, macOS and Windows installations with Python 3.10–3.14 (3.11+ on Windows ARM64), pip and uv request NumPy automatically for its prebuilt wheels. NumPy accelerates strand checks and processes aligned FASTA in bounded `uint8` chunks. Other platforms and Python 3.15+ skip the automatic dependency. The standard-library engine runs without a compiler when NumPy is unavailable or `EASYMSA_DISABLE_NUMPY=1` is set. The `easymsa-mcp[fast]` extra explicitly requests NumPy on any platform.
+
 ```sh
 python -m pip install -e ".[dev]"
 easymsa-mcp inspect --demo --json

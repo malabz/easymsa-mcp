@@ -11,13 +11,13 @@ import subprocess
 import sys
 import tempfile
 import time
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from pathlib import Path
 
 from .cloud_client import validate_realign_input
 from .config import Settings, atomic_path
 from .discovery import PROTEIN_TOOLS, discover_tools
-from .fasta_stream import Record, read_fasta, write_fasta
+from .fasta_stream import Record, read_fasta, temporary_index, write_fasta
 from .models import PATTERNS, Pattern, validate_algorithm_params
 
 TOOL = {"halign3": "halign", "fmalign2_mafft": "fmalign2", "muscle5": "supermuscle"}
@@ -256,7 +256,7 @@ def run_local(
     target = output_dir / output_name
     if input_path.resolve() == target.resolve():
         raise ValueError("Choose a different output directory to preserve the input.")
-    with _scratch(output_dir) as work, closing(sqlite3.connect("")) as db:
+    with _scratch(output_dir) as work, temporary_index() as db:
         n, rna = _prepare(input_path, work, db, refine)
         cmd, stdout = build_command(
             tools[key],

@@ -251,6 +251,10 @@ def test_portable_no_site_packages_and_shared_preference(fasta):
 
     demo = run("--demo")
     assert demo["n"] == 12 and demo["alphabet"] == "dna" and not demo["is_aligned_length_uniform"]
+    strands = run(
+        "--input", fasta("ACGTTACGTGCCATGACTCCTTAGTCTGATT", "AATCAGACTAAGGAGTCATGGCACGTAACGT")
+    )
+    assert strands["reverse_complement_ids"] == ["row2"] and strands["kmer_similarity"] == 1
     assert not run("--show-preference")["configured"]
     assert run("--set-default-backend", "local") == configure_backend_preference()
     assert run("--input", fasta("MEFK", "MEFR"))["alphabet"] == "protein"

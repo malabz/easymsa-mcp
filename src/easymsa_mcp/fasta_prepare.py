@@ -4,13 +4,19 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from contextlib import ExitStack, closing, contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Literal
 
 from .config import atomic_path
-from .fasta_stream import TAR_SUFFIXES, Record, read_fasta, write_fasta
-from .qc_router import AlphabetDetector, KmerReference, kmers, reverse_complement
+from .fasta_stream import TAR_SUFFIXES, Record, read_fasta, temporary_index, write_fasta
+from .qc_router import (
+    AlphabetDetector,
+    KmerReference,
+    _nt_kmer_mask,
+    _ungapped,
+    reverse_complement,
+)
 
 
 def _index_input(
@@ -23,7 +29,7 @@ def _index_input(
     if reserve_ids:
         db.execute("CREATE TABLE ids (id TEXT PRIMARY KEY, suffix INTEGER) WITHOUT ROWID")
     for count, row in enumerate(read_fasta(source), 1):
-        detector.observe(row.sequence.upper().replace("-", "").replace(".", ""))
+        detector.observe(row.sequence.upper())
         identifier = row.id
         missing.discard(identifier)
         if reserve_ids:
@@ -53,7 +59,7 @@ def _check_stops(row: Record, strip_terminal: bool, allow_internal: bool) -> tup
     body = row.sequence.rstrip("*-.")
     if not allow_internal and "*" in body:
         preceding = body[: body.index("*")]
-        position = len(preceding.replace("-", "").replace(".", "")) + 1
+        position = len(_ungapped(preceding)) + 1
         raise ValueError(
             f"Internal stop codon (*) in record '{row.id}' at residue {position}. "
             "Check translation table or pseudogene/frameshift."
@@ -142,7 +148,7 @@ def prepare_fasta(
             raise ValueError("reverse_complement_ids must be 'auto' or a list of IDs.")
         requested = set(reverse_complement_ids)
 
-    with closing(sqlite3.connect("")) as db:
+    with temporary_index() as db:
         count, alphabet = _index_input(source, db, deduplicate_ids, requested)
         if reverse_complement_ids is not None and alphabet not in ("dna", "rna"):
             raise ValueError(
@@ -177,7 +183,7 @@ def prepare_fasta(
                     if removed:
                         result["terminal_stops_stripped"] += removed
                         actions.append("strip_terminal_stops")
-                ungapped = sequence.replace("-", "").replace(".", "")
+                ungapped = _ungapped(sequence)
                 if strip_gaps and ungapped != sequence:
                     result["gaps_stripped"] += len(sequence) - len(ungapped)
                     sequence = ungapped
@@ -191,7 +197,7 @@ def prepare_fasta(
                 else:
                     flip = identifier in requested
                     if auto:
-                        words = kmers(ungapped.upper(), is_nt=True)
+                        words = _nt_kmer_mask(ungapped.upper())
                         if reference is None and words:
                             reference = KmerReference(words, nucleotide=True)
                         elif reference is not None:
