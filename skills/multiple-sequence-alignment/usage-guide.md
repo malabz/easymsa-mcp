@@ -6,12 +6,12 @@ This skill helps an agent inspect and prepare homologous FASTA records, choose a
 
 | Task | Prerequisite |
 | --- | --- |
-| Inspect data or remember a default using the skill alone | Python 3.10+ and the complete skill folder |
+| Inspect data or remember a default using the skill alone | Python 3.10+ and `scripts/fasta_qc.py` |
 | Run all eight tools | A local `easymsa-mcp` installation or an MCP client configured to launch it |
 | Align DNA, RNA or protein data on EasyMSA | Network access to the configured deployment and permission to upload the data |
 | Align locally | A compatible binary on PATH or an absolute executable path configured for the MCP process |
-| Align proteins | Cloud SuperMUSCLE or local SuperMUSCLE, MAFFT, MUSCLE 5 or Clustal Omega |
-| Refine locally | ReAlign-N and its MAFFT dependency |
+| Align proteins | SuperMUSCLE on either backend. Local compatibility fallbacks include MAFFT, MUSCLE 5 and Clustal Omega |
+| Refine locally | ReAlign-N with its sibling `global_realignment` and MAFFT |
 
 Install from the repository with `npx skills add malabz/easymsa-mcp` when it is available. For a local checkout, copy the entire `multiple-sequence-alignment` directory into the agent's skills folder. Preserve the relative paths to the script, references and demo. Installing the skill alone supplies inspection and workflow instructions. It does not install the server or aligner binaries.
 
@@ -35,7 +35,9 @@ python scripts/fasta_qc.py --show-preference
 python scripts/fasta_qc.py --input data/cohort.fasta.gz --json
 ```
 
-Expect twelve DNA records with nonuniform lengths in the demo. The script uses only the Python standard library. It never submits data.
+Expect twelve DNA records with nonuniform lengths in the demo. The script runs offline with the standard library alone. It embeds the demo and EasyMSA's 12-level CART selector (`easymsa-halign5-n10000-20261111`), shared with `inspect_fasta` and `easymsa-mcp inspect`.
+
+For DNA/RNA, `selector_decision` explains the result. The demo selects `minipoa` via `out_of_domain_fallback` because it has fewer than 20 rows. At 10,000 nonempty rows the priority rule selects HAlign-5 (`halign3`). Protein inspection always recommends SuperMUSCLE. Check `resolved_local_method` for what will actually run on this machine.
 
 ## Prepare the input locally
 
@@ -56,6 +58,20 @@ The first alignment or refinement requires a choice between `easymsa_cloud` and 
 If you choose local, save that answer with `python scripts/fasta_qc.py --set-default-backend local`. For cloud, use `--set-default-backend easymsa_cloud` instead. The script, CLI and MCP read the same config. Future `auto` calls use it without another question. Set `EASYMSA_CONFIG_PATH` when clients use separate home directories and need the same file. A valid `EASYMSA_DEFAULT_BACKEND` overrides that file.
 
 A single-run override leaves the saved preference unchanged. For confidential data, request `privacy="local_only"`. No automatic fallback sends local work to the cloud.
+
+## Installing local EasyMSA (`malab`) aligners
+
+| Platform | Engine | Command |
+| --- | --- | --- |
+| Linux, macOS, Windows | SuperMUSCLE | `conda install -c malab -c conda-forge supermuscle` |
+| Linux / WSL2 | HAlign-5 (or substitute `halign4`) | `conda install -c malab -c conda-forge -c bioconda halign5` |
+| Linux / WSL2 | FMAlign2 | `conda install -c malab -c conda-forge -c bioconda fmalign2` |
+| Linux / WSL2 | minipoa | `conda install -c malab -c conda-forge minipoa` |
+| Linux / WSL2 | ReAlign-N | `conda install -c malab -c conda-forge -c bioconda realign_n` |
+
+Run inspection again from the same environment as the wrapper. On macOS and Windows, use SuperMUSCLE locally or choose `easymsa_cloud` for approved uploads when a Linux-only engine is needed. On Windows, you can also run both the wrapper and tools inside WSL2.
+
+Local `auto` tries compatible `malab` engines before MAFFT, MUSCLE 5 and Clustal Omega. Only a `mafft_auto` tree prediction puts MAFFT first. For example, with just MAFFT installed, a protein job still recommends SuperMUSCLE, runs MAFFT and returns `legacy_fallback_used=true`. Relay the `promotion_notice` or `recommended_install_hint` with the result. The [routing table](./references/algorithm-selection.md) lists every fallback.
 
 ## Run local SuperMUSCLE
 
@@ -89,3 +105,5 @@ Read `per_sequence_mismatch_summary` alongside gap rates. Outlier detection comp
 5. Audit gaps, conservation and outlier rows. Keep the original alignment, reproducibility files and any downstream trimming mask.
 
 For routine problems see the [troubleshooting table](./references/troubleshooting.md). The [agent instructions](./SKILL.md) specify the complete decision process.
+
+When citing this release, use **EasyMSA Team. EasyMSA MCP, version 0.1.2.** Include the actual aligner, version, settings and backend from the run.

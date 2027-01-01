@@ -247,6 +247,7 @@ def _print_human(command: str, result: dict, verbose: bool) -> None:
             "stage_alignment_path",
             "input_verification",
             "fallback_reason",
+            "promotion_notice",
             "code",
             "message",
             "failure",

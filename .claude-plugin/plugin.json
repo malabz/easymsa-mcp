@@ -1,6 +1,6 @@
 {
   "name": "easymsa",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Multiple sequence alignment (MSA) Agent Skill and MCP server for local FASTA preparation, EasyMSA cloud and local alignment, SuperMUSCLE protein support, ReAlign-N refinement and quality checks.",
   "author": {
     "name": "EasyMSA Team",
@@ -22,6 +22,10 @@
     "genomics",
     "easymsa",
     "mafft",
-    "halign"
+    "halign",
+    "supermuscle",
+    "fmalign2",
+    "minipoa",
+    "realign-n"
   ]
 }

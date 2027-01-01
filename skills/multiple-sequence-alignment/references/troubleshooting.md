@@ -29,7 +29,9 @@ For full local-file streaming and hybrid workflows, launch `uvx easymsa-mcp` on 
 | GPU option rejected or no device available | The job chose another method, cloud execution or an incompatible build | Use local SuperMUSCLE with `--backend local --method supermuscle --gpu` or `algorithm_params={"gpu": true}`. Check the NVIDIA device index before using `--gpu-device 0`. Omit GPU parameters for CPU use |
 | Local preprocessing option rejected | Filtering and strictness overrides belong to nucleotide cloud jobs | Keep `audit` and `normal`. Use `prepare_fasta` for local cleanup |
 | Gzip upload runs out of disk space | Temporary compression runs in the job directory | Choose an output directory with free space and check for an existing job before retrying |
-| No local tool found | MCP process inherited a different PATH | Configure an absolute `EASYMSA_MAFFT_BIN` or the appropriate tool override. Give a single executable path |
+| No local tool found | Missing package or different MCP process PATH | Check `available_local_tools` and `recommended_install_hint`. Follow the [Conda table](./algorithm-selection.md) or give a single absolute executable path in the tool override |
+| Local auto selected an alternative | The recommended executable was unavailable | Compare `recommended_method` with `resolved_local_method` and relay `promotion_notice`. Keep local-only inputs offline |
+| ReAlign-N cannot find `global_realignment` | Incomplete local installation | Keep the helper beside `realign_n`. Point `EASYMSA_REALIGN_N_BIN` to that executable and check the MAFFT installation |
 | MAFFT uses a faster strategy | `--auto` changes strategy with dataset size | Examine stderr and method settings. Use a controlled smaller comparison if needed |
 | Aligner changed IDs or residues | Incompatible tool version or lossy ambiguity conversion | Inspect the selected command and diagnostics. Compare ungapped sequences and try a compatible program |
 | Timeout or excessive memory use locally | Dataset exceeds the selected method's resources | Review the scale rule, available memory and temporary storage. Adjust thread count or local time limit |

@@ -1,13 +1,21 @@
 import gzip
 import io
+import random
+import statistics
 import tarfile
 import tempfile
 import zipfile
+from itertools import combinations
 
 import pytest
 
 from easymsa_mcp.fasta_stream import Record, read_fasta, upload_stream, write_fasta
-from easymsa_mcp.qc_router import inspect_fasta, recommend_method
+from easymsa_mcp.qc_router import (
+    _selector_pairs,
+    inspect_fasta,
+    predict_nucleotide_plan,
+    recommend_method,
+)
 
 
 @pytest.mark.parametrize(
@@ -91,6 +99,42 @@ def test_summary_duplicate_headers_and_gaps(tmp_path):
     assert info["gc_fraction"] == 13 / 16
     assert info["has_gaps"] and info["ambiguous_count"] == 1
     assert not info["is_aligned_length_uniform"]
+    assert info["selector_decision"]["features"]["length_median"] == 5.0
+
+
+def test_selector_ungapped_informative_records(fasta):
+    path = fasta("", "----", "AC.g-UA", "ACGUAC", "NNN", "GCCC.-")
+    info = inspect_fasta(path, sample_pairs=0)
+    assert info["n"] == 6 and info["empty_rows"] == 2
+    assert info["lengths"]["median"] == 5.0
+    assert info["sampled_pairs"] == 0
+    # 5-mer sets are {ACGTA}, {ACGTA, CGTAC}, {}, {}. The empty pair scores one.
+    scores = [0.5, 0, 0, 0, 0, 1]
+    features = info["selector_decision"]["features"]
+    assert features == pytest.approx(
+        {
+            "n_sequences": 4.0,
+            "length_median": 4.5,
+            "length_std": statistics.stdev([5, 6, 3, 4]),
+            "gc_std": statistics.stdev([2 / 5, 3 / 6, 0, 1]),
+            "kmer_distinct": 2.0,
+            "kmer_diversity": 2 / 3,
+            "similarity_mean": statistics.fmean(scores),
+            "similarity_std": statistics.stdev(scores),
+        }
+    )
+    assert inspect_fasta(path)["selector_decision"] == info["selector_decision"]
+
+
+@pytest.mark.parametrize("size", [0, 1, 2, 63, 64, 105])
+def test_uniform_jaccard_pair_ranks(size):
+    all_pairs = list(combinations(range(size), 2))
+    if len(all_pairs) <= 2000:
+        expected = all_pairs
+    else:
+        ranks = sorted(random.Random(42).sample(range(len(all_pairs)), 2000))
+        expected = [all_pairs[i] for i in ranks]
+    assert list(_selector_pairs(size)) == expected
 
 
 @pytest.mark.parametrize("rna", [False, True])
@@ -147,38 +191,209 @@ def test_protein_hint_does_not_depend_on_distinctive_residues(fasta):
 
 
 @pytest.mark.parametrize(
-    "n,length,score,expected",
+    "plan,method,values,leaf_counts",
     [
-        (10000, 25000, 0, "halign3"),
-        (9999, 15000, 1, "fmalign2_mafft"),
-        (200, 100, 0.9, "halign3"),
-        (300, 500, 0.3, "minipoa"),
-        (4, 990, 0.01, "mafft"),
-        (201, 500, 0.03, "mafft"),
+        (
+            "minipoa",
+            "minipoa",
+            (
+                244.0,
+                18.76755318712535,
+                0.015024211195325996,
+                788.0,
+                0.1839402427637722,
+                0.3135944726207921,
+                0.11739207196365663,
+            ),
+            (3, 26, 4, 120),
+        ),
+        (
+            "halign5",
+            "halign3",
+            (
+                246.0,
+                1.7554426642213128,
+                0.01817489969430848,
+                653.0,
+                0.18540601930721182,
+                0.25729040074947995,
+                0.1131521568466193,
+            ),
+            (0, 9, 3, 20),
+        ),
+        (
+            "fmalign2_mafft",
+            "fmalign2_mafft",
+            (
+                248.5,
+                23.120906465566478,
+                0.020556595788487276,
+                767.0,
+                0.1821420090239848,
+                0.30609274142297055,
+                0.10858761930269946,
+            ),
+            (5, 8, 0, 8),
+        ),
+        (
+            "mafft_auto",
+            "mafft",
+            (
+                250.0,
+                17.48352608058587,
+                0.01848359666979187,
+                542.0,
+                0.15001383891502906,
+                0.3785261085960964,
+                0.13554267998396952,
+            ),
+            (1, 10, 6, 3),
+        ),
     ],
 )
-def test_routing(n, length, score, expected):
-    assert recommend_method("dna", n, length, score)["recommended_method"] == expected
+def test_backend_route_examples(plan, method, values, leaf_counts):
+    names = (
+        "length_median",
+        "length_std",
+        "gc_std",
+        "kmer_distinct",
+        "kmer_diversity",
+        "similarity_mean",
+        "similarity_std",
+    )
+    features = dict(n_sequences=20.0, **dict(zip(names, values, strict=True)))
+    classes = ["fmalign2_mafft", "halign5", "mafft_auto", "minipoa"]
+    probabilities = {k: round(v / sum(leaf_counts), 8) for k, v in zip(classes, leaf_counts)}
+    decision = predict_nucleotide_plan(features)
+    assert decision == {
+        "model_id": "easymsa-halign5-n10000-20261111",
+        "selected_plan": plan,
+        "selection_route": "decision_tree",
+        "in_domain": True,
+        "probabilities": probabilities,
+        "features": features,
+    }
+    assert list(decision["probabilities"]) == classes
+    result = recommend_method(
+        "dna",
+        20,
+        values[0],
+        selector_features=features,
+        available_local_tools=("mafft", "halign", "minipoa", "supermuscle", "fmalign2"),
+    )
+    assert result["selector_decision"] == decision
+    assert result["resolved_local_method"] == result["recommended_method"] == method
+    assert result["recommended_mode"] == ("auto" if method == "mafft" else None)
+    assert result["inhouse_recommended"] is (method != "mafft")
+    assert result["inhouse_tool_available"] and result["recommended_tool_available"]
+    assert result["recommended_install_hint"] is None
 
 
-def test_real_large_file_and_protein_modes(tmp_path):
+@pytest.mark.parametrize(
+    "n,median,std,similarity,route,in_domain",
+    [
+        (12, 321, 0, 1, "out_of_domain_fallback", False),
+        (19, 127, 0, 1, "out_of_domain_fallback", False),
+        (20, 126.5, 0, 1, "out_of_domain_fallback", False),
+        (20, 127, 0, 1, "decision_tree", True),
+        (9999, 10073, 10, 1, "decision_tree", True),
+        (9999, 100000, 0, 0.8, "out_of_domain_fallback", False),
+        (10000, 500, 0, 0, "forced_n_gte_10000", True),
+        (10001, 500, 0, 0, "forced_n_gte_10000", False),
+        (100000, 100000, 0, 0, "forced_n_gte_10000", False),
+        (3000, 20000, 10, 0.995, "guarded_out_of_domain", False),
+        (2999, 20000, 10, 0.995, "out_of_domain_fallback", False),
+        (3000, 20000, 400, 0.99, "guarded_out_of_domain", False),
+        (3000, 20000, 401, 0.99, "out_of_domain_fallback", False),
+        (3000, 20000, 400, 0.989, "out_of_domain_fallback", False),
+        (9999, 1000000, 0, 1, "guarded_out_of_domain", False),
+        (9999, 1000001, 0, 1, "out_of_domain_fallback", False),
+    ],
+)
+def test_routing_boundaries(n, median, std, similarity, route, in_domain):
+    defaults = recommend_method("dna", n, median, similarity)["selector_decision"]["features"]
+    features = dict(defaults, length_std=std)
+    decision = predict_nucleotide_plan(features)
+    assert decision["selection_route"] == route
+    assert decision["in_domain"] is in_domain
+    if route != "decision_tree":
+        assert decision["probabilities"] == {}
+        assert decision["selected_plan"] == (
+            "minipoa" if route == "out_of_domain_fallback" else "halign5"
+        )
+
+
+def test_summary_only_defaults_and_invalid_input(fasta):
+    result = recommend_method("rna", 9999, 100000)
+    assert result["recommended_method"] == "minipoa"
+    assert result["selector_decision"]["features"] == {
+        "n_sequences": 9999.0,
+        "length_median": 100000.0,
+        "length_std": 0.0,
+        "gc_std": 0.02,
+        "kmer_distinct": 1024.0,
+        "kmer_diversity": 0.2,
+        "similarity_mean": 0.8,
+        "similarity_std": 0.05,
+    }
+    assert result["resolved_local_method"] is None
+    for info in (
+        inspect_fasta(fasta("---")),
+        inspect_fasta(fasta("TU")),
+        recommend_method("dna", 0, 1),
+    ):
+        assert info["recommended_method"] is info["recommended_mode"] is None
+        assert info["selector_decision"] is info["recommended_install_hint"] is None
+        assert info["resolved_local_method"] is None
+    features = inspect_fasta(fasta("N"))["selector_decision"]["features"]
+    assert features["similarity_mean"] == 1.0
+    assert not any(
+        features[k]
+        for k in ("length_std", "gc_std", "similarity_std", "kmer_diversity", "kmer_distinct")
+    )
+
+
+def test_real_large_file_and_reservoir(tmp_path):
     path = tmp_path / "many.fa"
-    write_fasta(path, (Record(str(i), "ACGT") for i in range(10000)))
-    assert inspect_fasta(path)["recommended_method"] == "halign3"
-    assert recommend_method("protein", 500, 500)["recommended_method"] == "supermuscle"
-    assert recommend_method("protein", 500, 500)["recommended_mode"] == "align"
-    assert recommend_method("protein", 501, 500)["recommended_mode"] == "super5"
-    assert (
-        recommend_method("protein", 199, 500, available_local_tools=("mafft",))["recommended_mode"]
-        == "localpair"
-    )
-    assert (
-        recommend_method("protein", 200, 500, available_local_tools=("mafft",))["recommended_mode"]
-        == "auto"
-    )
-    for n, mode in ((1000, "-align"), (1001, "-super5")):
-        result = recommend_method("protein", n, 10, available_local_tools=("muscle",))
-        assert result["recommended_method"] == "muscle" and result["recommended_mode"] == mode
+    rows = ["AAAAA"] * 2000 + ["ACGTAC"] * 8000
+    write_fasta(path, (Record(str(i), seq) for i, seq in enumerate(rows)))
+    result = inspect_fasta(path)
+    assert result["recommended_method"] == "halign3"
+    assert result["selector_decision"]["selection_route"] == "forced_n_gte_10000"
+    features = result["selector_decision"]["features"]
+    rng = random.Random(42)
+    sample = rows[:2000]
+    for i in range(2000, len(rows)):
+        if (j := rng.randint(0, i)) < len(sample):
+            sample[j] = rows[i]
+    assert features["kmer_distinct"] == 3.0
+    assert features["kmer_diversity"] == 3 / (2000 + sample.count("ACGTAC"))
+    assert features["length_std"] == pytest.approx(statistics.stdev(map(len, rows)))
+
+
+@pytest.mark.parametrize(
+    "n,mode", [(199, "align"), (500, "align"), (501, "super5"), (1001, "super5")]
+)
+def test_protein_recommendation_independent_of_local_tools(n, mode):
+    for tools, resolved in [
+        (("mafft",), "mafft"),
+        (("muscle",), "muscle"),
+        (("halign",), None),
+        (("supermuscle", "mafft"), "supermuscle"),
+    ]:
+        result = recommend_method("protein", n, 500, available_local_tools=tools)
+        assert result["recommended_method"] == "supermuscle" and result["recommended_mode"] == mode
+        assert result["selector_decision"] is None
+        assert result["resolved_local_method"] == resolved
+        assert result["inhouse_tool_available"] is (resolved == "supermuscle")
+        assert result["recommended_tool_available"] is result["inhouse_tool_available"]
+        if resolved != "supermuscle":
+            assert (
+                "conda install -c malab -c conda-forge supermuscle"
+                in result["recommended_install_hint"]
+            )
+        else:
+            assert result["recommended_install_hint"] is None
 
 
 def test_bad_headers_and_empty_archive(tmp_path):

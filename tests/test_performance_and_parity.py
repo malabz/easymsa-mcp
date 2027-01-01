@@ -4,7 +4,7 @@ import importlib.util
 import os
 import random
 import sys
-from itertools import combinations
+from itertools import combinations, product
 from pathlib import Path
 from time import perf_counter
 
@@ -129,6 +129,36 @@ def test_rolling_words_and_reverse_permutation(compare):
         assert qc._as_words(qc._reverse_mask(mask)) == {qc.reverse_complement(w) for w in expected}
     reference = qc.KmerReference(qc.kmers(FORWARD, True), True)
     assert reference.compare(qc.kmers(REVERSE, True)) == (1.0, True)
+
+
+def test_full_sequence_5mer_bits(compare):
+    # Compare exact bit positions with an independent lexical enumeration, including
+    # a unique word in the middle and windows spanning the 65,536-base boundary.
+    for sequence in (
+        "N",
+        "NNNNN",
+        "ACGTTNNNTGCATRYTTTTT",
+        "A" * 30000 + "GATCA" + "C" * 35529 + "TTGACGT" + "C" * 70000,
+        "".join(random.Random(19).choices("ACGTN", k=4096)),
+    ):
+        expected = sum(
+            1 << i for i, word in enumerate(product("ACGT", repeat=5)) if "".join(word) in sequence
+        )
+        assert compare(qc._nt_5mer_mask, sequence) == expected
+
+
+def test_dna_rna_in_domain_selector_parity(fasta, compare):
+    rng = random.Random(17)
+    rows = ["".join(rng.choices("ACGTNRY", k=160 + i)) for i in range(80)]
+    rows[3] = "N" * 170
+    rows[7] = "-" + rows[7][:72] + ".." + rows[7][72:]
+    dna = compare(qc.inspect_fasta, fasta(*rows, "", "---"))
+    rna = compare(qc.inspect_fasta, fasta(*(s.replace("T", "U") for s in rows), "", "---"))
+    assert dna["alphabet"] == "dna" and rna["alphabet"] == "rna"
+    assert dna["selector_decision"]["selection_route"] == "decision_tree"
+    assert dna["selector_decision"]["features"]["n_sequences"] == 80.0
+    assert dna["selector_decision"] == rna["selector_decision"]
+    assert dna["recommended_method"] == rna["recommended_method"]
 
 
 def test_multibatch_consensus_and_mad(fasta, monkeypatch, compare):
@@ -270,12 +300,15 @@ def test_ten_million_cells(tmp_path):
 
 
 def test_numpy_wheel_markers():
-    project = tomllib.loads(
+    config = tomllib.loads(
         (Path(__file__).parents[1] / "pyproject.toml").read_text(encoding="utf-8")
-    )["project"]
+    )
+    assert "assets/*.json" in config["tool"]["setuptools"]["package-data"]["easymsa_mcp"]
+    project = config["project"]
+    assert {"supermuscle", "minipoa", "fmalign2", "realign-n"} <= set(project["keywords"])
     requirements = {r.name: r for r in map(Requirement, project["dependencies"])}
     numpy = requirements["numpy"]
-    assert project["version"] == "0.1.1"
+    assert project["version"] == "0.1.2"
     assert numpy.specifier == Requirement("numpy>=1.26,<3").specifier
     assert list(map(Requirement, project["optional-dependencies"]["fast"])) == [
         Requirement("numpy>=1.26,<3")

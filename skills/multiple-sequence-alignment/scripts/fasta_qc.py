@@ -3,18 +3,8 @@
 
 from __future__ import annotations
 
-from collections import Counter
-from collections.abc import Iterable, Iterator
-from collections.abc import Iterator
-from contextlib import closing, contextmanager, suppress
-from contextlib import contextmanager
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from functools import cache
-from pathlib import Path
-from typing import BinaryIO, NamedTuple, TextIO
-from typing import Literal
 import argparse
+import base64
 import bz2
 import gzip
 import io
@@ -22,6 +12,9 @@ import json
 import lzma
 import math
 import os
+import platform
+import random
+import re
 import shutil
 import sqlite3
 import statistics
@@ -29,6 +22,64 @@ import sys
 import tarfile
 import tempfile
 import zipfile
+import zlib
+from collections import Counter
+from collections.abc import Collection, Iterable, Iterator
+from contextlib import closing, contextmanager, suppress
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from functools import cache
+from itertools import combinations
+from pathlib import Path
+from typing import BinaryIO, Literal, NamedTuple, TextIO
+
+_DECISION_TREE_Z85 = (
+    "c-rk<-EQML4!-YG6ulk<A|*=Hyvkw`WZSe2PWrP+da#3ozWd7U%p{I2>&JGSbQEAN#!+QOq{xq-DDj`G>+74Rm%HV9"
+    "zWedIy!n28bGN)*ZC5YP^WA2-y!p0oaKCt3t$$Qa{`0n4?^e%0zg+xpez$zxJ-TlIKOe20=i9~8>w3AJZ(rA|o%>3O"
+    "-(Ni}+~0n`7PHSs_shlZZL^#|FP@fL_xxY(p?mDQSpN5I`F!ghe*1j1UOqqU9_LTXyVc_P=;3yE_v^{S?cx9adRlJg"
+    "cdM-%@a^vC;or;6cD4KQ>*;poe&J%{p161H-*E7_>eoH|_s76LCg}V1KcB6B{)}pVT86%R+$^_`FY7z^y>*`%{T}}P"
+    "?sq5kZW_Prs2?CP(=15|sT4{^{@v`T*I>U#JtNGFWo@M<Z4o5PgNBX1BYHpT--#ZG!F9}%1tSsG+P1u+{*qStd0&MF"
+    "j6l|)KuWT7)V%d=_4l=FhWC|3S{NfGNTG-XG@5%}>Ard0IPJdOxdm9g_x@?IUOhbH{AqE2ziYhKwZC02w%hsb%iHsA"
+    "+uGyjqFcSbEUH!bt@Zn=^ZDX!_fn0%waL*yobrKgZTR@nj;a=ouisn7zg{lx=c{Vk^i`ns&1UuR=$W>r0@kdAS60%{"
+    "Ot=pa5*xNcw~o;xt%kgQ&2;P3?0+h^ejg#qnlJ&sd71>}*(Oo#X}FiDY-#WwC1t<l(p5fZru3jQ1vWfa0Bw^M&<lGN"
+    "n%?^VkNWdYbBpP$`9sg*V9OtiLka>zhEwcVg7IvaPsyaEuq;3-0YWA&$yh((@fOZ-6OkJNxDgoih|K%?9EFZm=_sX+"
+    "RO?p7M)Wq`t2VVZdH4LVy>^3)UJ_mQ!mC`zki#!y143wUxWi!(*3vuj4k0J&S=%^}rLjr~bZ|jw#ooUQ3?)zJQuOXf"
+    "_oVpN*)U4~+I3LL&h}mSBA|-L>Zq?0|2&|UiFlxw0F)g~07#Jnz`g=7J^>^dn2=D8MDlC=ULi*d<WL+PN*gVV7JJ;$"
+    "crS-^JwA{DU&TsbaHQ7>mXjeK4~vE|4-E$Z9z-C#%&;fu2%ApOf>Fj;OF#xyKFSIMyvEy&VPnv`m%AY-ZBB%;_LA@+"
+    "og5&Bg99<8BXAhTFWnrFmEy?`CsqzNv3@6)Kd~ZWV#O(KV!w4nY=tzatt81>Q^q<<g|RsSQv{mM0<d|`T8!hY6-Bvg"
+    "=;N<Z4~vZwwXa3~N)n?$tCi43ksU0C2?4cy>?}va&JYQmbx-Jwe95tk883D@QS68|Ep(aKC;P(n44;g{gB>v})=A}1"
+    "uRJpG$Rgfk9vezPXDb0MvSMPBz6<5qT5E1<%n*!p|45PmwoRrmj<^lNfksHd)i$Ix=)j0FZMb+$;#NwbtrAKJ!A#H("
+    "3N`m|yZ4bu1ox3rNyX4cR@=rc*{ES;xZ}~>0bl}|sM7pFESHFV9kMjzJLJ&-kxU>HF_F!U6o8a{1;D2v6O&BDv5{~q"
+    "vs#{jD2$NcXIj%&=Uzs`FHlGTY$y{oM8rb2zI3w^7raC%UIIMM{F~nM4;O`*)o=tM(Il7|#B|(#*Frd)WH|`=??Vvv"
+    ">6NkEzX)>wHZSn#m(dhK>jTV)9R9AjeTyX87}PN#xRyj3tuR(7$+|%B0>MuP!4($>J}CrOwm|R#!Mikspg`~`AvobQ"
+    "5WG0`;?y%WmWorK)Txs$PQ5twP7UGW)F*Z71MEc)n#NQ+e;FVQ3`#|4rDif#vMP*00T(9&7g`o@F)6svs(_0EE;=<t"
+    "7jQ8pxX|V-Htj+S<#5D2*uI^N+qTmQ2P{Y5wj2DsaF@YML{o8DXYspTdWNJ4gso1JXa^xry4i&&ZFQXl3)EW5_Hz&M"
+    "*flQw`Z%XhSq;bv1PI|!v@8JjPXe$;6#zRafHib-0NZ_kL+kpq0=w^VIKSm7Z329SaSmx9_0^6`P6{Ojqe&q8m_~mK"
+    "$&>GR6~|s2d#c(p6vsZPV`nUmy*PHScBtamCwA;im%HmFBm)U$Bx+@=dm;;SPyoh>0fsFAV^V-&MFAKEV0g6y3&5Bd"
+    "U|3n0gW}jP&aqov9Q(A6-4w@O9J^OLY;o)pJ9g(5$Dj@dI_sN!=T22g!x9LzT-~PGn#wieMV`dS)q!KutWmcc@bMCO"
+    "BXjdoz)t2hc%-GQim?dPMz!8qpKDJ`l3;j6k8(;VHYcf7BY>;BISmsTVy(5+oj)a@6B%AMO)2WvDL|*_8j4{8t<yB4"
+    "t{c?R^1budAL@t6(y*|O<gL~|qTwXT$W+NdykuYy$*^BCU*>jrioI`^Q|_A;QMb(+>~lN3uxEQPcm&rUVdXPz{P{#t"
+    "0o$Hp*?V~WzF`!=2?)|Lkyp1JPqE_p!7TKypaQbk=*ev~s0+HT-Wn3@!o(_PAEYkPVu=<{9xVcwXt6|#e*HjEqQ&!!"
+    "77<Fcc*aNsu|$g{T0FyO5vfFr(?^S_i;bS%Mw`=AQn_jwRjcR%In<5qPF3Yiqa>EbpfUAB-|dz&n5Ny_Q#I%UGz1GS"
+    "ye6Y!i?zg=<yuYThS0+bc^H$m*xcZy;!&E{QR%Y(r2^d<Wk;?X)eNb_b&phq+^H5Kuu@J5oXhS}g**gSGA^ZxCrN@Z"
+    "rJlD3Gh^8(0wO7^wKf??5}C*t1(%YO8MD(F&o4d?q%|fbHYTSw#wIr=1cCBoo4MgcsvctL&UH-6c1+H9jLmpVkxIr!"
+    "?m%=~T>4{f0_6EE=s+T5QX*bIRtE>++m!ec3p$V;*;_0aPqqzXXw~Fw+W;Fa##k+F1>=meN)1N2L>4H{-)vFwA%9}T"
+    "kMdO6&Y<MkZMA5c8L3Dxfl@+sQ7h+W_^lij$i+hj7{<QPSJ`KgX_h}(GB#Q=b`Zhnp$z{QV*ZmgDvMa`E+StK35b%)"
+    "(?^kuDEp9$o)S!j$sL2qRrV5Yx=^Ut5`$o?v^FM#%*rg_2n54bJy+9IaQp+y@<i{a#!{831Yw~QE}KpuDs;j*(g~y|"
+    "V+c!>c)3v`afuSoGD;+SM)csHQr6>ZWCH0@2XxY^9-#4zuR!p|myPHW(MqW$X*BG7bz8yl&K!-bn)RU7AVuqeV~W;`"
+    ";fmJNILttj@vF@v4Kt52W*+r$^VoXes#mgHErqRpvZLT^ZGn)Qk!H8lEwHeHF*1iOVbd*fvn@GME6xmPBdoPhSp(%h"
+    "Ha}4-oEuaR`k7}G3i>axdg0_8OzduNe$rTE+?J6z)+2Q+Zctg_WNO@!mO_>oRc54-#V3*lLYTS_@>b9Zhe9zCW)@}C"
+    "OH`q>vc$x)3<e-Rxhzdmo#fzn96<&%oX-uPs{sgd#EEod22UK%6sM_``C<kj$QutJDohX+3}~!5&jgH5Hk53zDEZmK"
+    "3y#DK>V$Kez-A<3u<zZuz=ar`mKbEbxCE~f29F;Gmvb?>yJW0OXi`FxEV#>DLX%4gP1u&u<dQ>^3Cb~*(Bz^*lglp2"
+    "^aVnbAqp}Lng^eBtpofFQ-slIrBx(*XTnEW_Sy{6U<vU&cs@Ku<im3bLjT|(wCu%x>AhGKqU^<{N@|k5SQJq9VhiCh"
+    "G~t0l7Q*8~2oDsh5FQsyc%Z*zRv|okD@a1P-Fb??SE)+bTSZJ^Jf>tk&|4hq98PJ3La;jfA=GE8v<4wvfU2?FrkP0#"
+    "lw!Zvms0E(L6&O2*V9(}MNm`RIv!dWS$EZRo$QY0e3CeXnA6-bm(`%>4*zmNRH_bi-b4_6{5SV{D1cr{V9NDSr@9^r"
+    "fls+DmU{>k!47f=lm|Tnior9WgB$^ky*NL5a+692aHw(sP)z9nz|PtMIv8#oD8o_ZEl)v-tD~M;CNAs`qN9X1yC1tf"
+    "mT*4SQ@J96+6oE3lfnwnRxwnSA347_P9E<iE>q7zM=pkh*=XL&61s^c;_emiZ7W@qp?X(P@qwQN$P=ZBL(F>%PZs3H"
+    "B7lpZ1M8Z4-A@nO!AHVm1g3(+6CpY#;s{D~O@!$-x>pB(-<X=fq%@{uZ^B<+)~nke^Ud4(SdHfoyX71z>%8yhaJ-)|"
+    "ryAEsZ#SElx83UbVgA|U@4?;twR*m5>H24<M{Je*{Cxhj+&#YBHGj>`_T_DJ`!U$J?Q%0;yuNN;{$AeQR0FwszxqGN"
+    "I5s5"
+)
 
 
 Backend = Literal["easymsa_cloud", "local"]
@@ -143,12 +194,136 @@ BINARIES = {
     "mafft": ("mafft",),
     "muscle": ("muscle", "muscle5"),
     "clustalo": ("clustalo",),
-    "halign": ("halign", "halign4", "halign5"),
+    "halign": ("halign5", "halign4", "halign"),
     "fmalign2": ("fmalign2", "FMAlign2"),
     "minipoa": ("minipoa",),
     "realign_n": ("realign_n", "ReAlign-N", "realign-n"),
 }
-PROTEIN_TOOLS = ("supermuscle", "mafft", "muscle", "clustalo")
+INHOUSE_TOOLS = ("supermuscle", "halign", "fmalign2", "minipoa", "realign_n")
+LEGACY_TOOLS = ("mafft", "muscle", "clustalo")
+PROTEIN_TOOLS = ("supermuscle", *LEGACY_TOOLS)
+HALIGN_METHODS = {"halign", "halign3", "halign4", "halign5"}
+INHOUSE_METHODS = {"supermuscle", "muscle5", *HALIGN_METHODS, "fmalign2_mafft", "minipoa"}
+LEGACY_METHODS = frozenset(LEGACY_TOOLS)
+TOOL_KEY = {
+    **dict.fromkeys(HALIGN_METHODS, "halign"),
+    "fmalign2_mafft": "fmalign2",
+    "muscle5": "supermuscle",
+}
+DISPLAY_NAMES = {
+    "supermuscle": "SuperMUSCLE",
+    "halign": "HAlign-5",
+    "fmalign2": "FMAlign2",
+    "minipoa": "minipoa",
+    "realign_n": "ReAlign-N",
+}
+
+
+def local_priority_order(recommended: str | None, protein: bool) -> tuple[str, ...]:
+    """Rank compatible initial aligners. ReAlign-N is only used for refinement."""
+    if protein:
+        return PROTEIN_TOOLS
+    if recommended in HALIGN_METHODS:
+        return ("halign3", "minipoa", "fmalign2_mafft", "supermuscle", *LEGACY_TOOLS)
+    if recommended == "fmalign2_mafft":
+        return ("fmalign2_mafft", "halign3", "minipoa", "supermuscle", *LEGACY_TOOLS)
+    default = ("minipoa", "supermuscle", "halign3", "fmalign2_mafft")
+    if recommended == "mafft":
+        # Honor an explicit CART mafft_auto leaf before trying in-house replacements.
+        return ("mafft", *default, "muscle", "clustalo")
+    return (*default, *LEGACY_TOOLS)
+
+
+def resolve_auto_method(
+    recommended: str | None, protein: bool, available_local_tools: Collection[str]
+) -> str | None:
+    for method in local_priority_order(recommended, protein):
+        if TOOL_KEY.get(method, method) in available_local_tools:
+            return method
+    return None
+
+
+def install_hint(method: str, *, platform: str | None = None) -> str:
+    """Give a native Conda command or alternatives for Linux-only packages."""
+    key = TOOL_KEY.get(method, method)
+    override = f"EASYMSA_{key.upper()}_BIN"
+    channels = "conda install -c malab -c conda-forge"
+    cross_platform = "our cross-platform aligner SuperMUSCLE"
+    supermuscle = f"'{channels} supermuscle'"
+    if key == "supermuscle":
+        hint = (
+            f"Install {cross_platform} with {supermuscle} "
+            "(https://github.com/pinglu-zhang/SuperMUSCLE)"
+        )
+    elif key in LEGACY_METHODS:
+        hint = (
+            f"Install {key} with 'conda install -c bioconda {key}' "
+            f"(or install EasyMSA's faster cross-platform SuperMUSCLE via {supermuscle})"
+        )
+    elif key in INHOUSE_TOOLS:
+        name = DISPLAY_NAMES[key]
+        package = "halign5" if key == "halign" else key
+        if key != "minipoa":
+            channels += " -c bioconda"
+        command = f"'{channels} {package}'"
+        if not (platform or sys.platform).startswith("linux"):
+            packages = "HAlign-5/HAlign-4" if key == "halign" else name
+            linux_only = f"{packages} Conda packages currently support Linux only."
+            cloud = "backend='easymsa_cloud' (https://easymsa.cn)"
+            wsl = f"run in WSL2/Linux via {command}"
+            if key == "realign_n":
+                return (
+                    f"{linux_only} Use {cloud} for online ReAlign-N refinement, "
+                    f"or {wsl} (or set {override})."
+                )
+            extra = " with zero install" if key == "halign" else ""
+            return (
+                f"{linux_only} Recommended options: (1) use {cloud} to run {name} online{extra}, "
+                f"(2) {wsl}, or (3) install {cross_platform} locally with {supermuscle} "
+                f"(or set {override})."
+            )
+        description = {
+            "halign": "high-throughput aligner",
+            "fmalign2": "ultra-long sequence aligner",
+            "minipoa": "partial-order aligner",
+            "realign_n": "nucleotide refinement engine",
+        }[key]
+        hint = f"Install our {description} {name} on Linux with {command}"
+        if key == "halign":
+            hint += " (or halign4)"
+    else:
+        hint = f"Install {key} on PATH"
+    return f"{hint}, or set {override} to its executable path."
+
+
+@cache
+def _host_glibc() -> tuple[int, ...] | None:
+    if not sys.platform.startswith("linux"):
+        return None
+    lib, version = platform.libc_ver()
+    if lib != "glibc" or not version:
+        return None
+    parts = [int(p) for p in version.split(".") if p.isdigit()]
+    return tuple(parts) if len(parts) >= 2 else None
+
+
+def _elf_glibc_compatible(path: Path) -> bool:
+    """Skip Linux ELF binaries built against a newer glibc than the host without launching them."""
+    host = _host_glibc()
+    if host is None or not path.is_file():
+        return True
+    try:
+        with path.open("rb") as handle:
+            if handle.read(4) != b"\x7fELF":
+                return True
+            data = handle.read(16 * 1024 * 1024)
+    except OSError:
+        return True
+    required = [
+        tuple(int(x) for x in match.split(b"."))
+        for match in re.findall(rb"GLIBC_(\d+\.\d+(?:\.\d+)?)\x00", data)
+    ]
+    return not required or max(required) <= host
 
 
 def discover_tools() -> dict[str, str]:
@@ -163,7 +338,10 @@ def discover_tools() -> dict[str, str]:
             if override and Path(alias).is_file() and Path(alias).suffix.lower() in {".py", ".jar"}:
                 path = alias
             if path:
-                tools[key] = str(Path(path).absolute())
+                resolved = Path(path).absolute()
+                if not override and not _elf_glibc_compatible(resolved):
+                    continue
+                tools[key] = str(resolved)
                 break
     return tools
 
@@ -320,6 +498,9 @@ RNA_COMPLEMENT = str.maketrans("ACGURYSWKMBDHVN", "UGCAYRSWMKVHDBN")
 K = 7
 MAX_EXAMPLES = 20
 MAX_PAIRS = 2000
+MODEL_ID = "easymsa-halign5-n10000-20261111"
+KMER_SAMPLE_SIZE = 2000
+SELECTOR_SEED = 42
 _CANONICAL = frozenset("ACGTU")
 _SIMPLE_NT = _CANONICAL | {"N"}
 _COMMON = "ACGTN-"
@@ -418,40 +599,133 @@ def reverse_complement(sequence: str, *, rna: bool = False) -> str:
     return sequence.upper().translate(RNA_COMPLEMENT if rna else DNA_COMPLEMENT)[::-1]
 
 
+@cache
+def _decision_tree() -> dict:
+    path = Path(__file__).resolve().parent / "assets" / "decision_tree.json"
+    try:
+        data = path.read_bytes()
+    except FileNotFoundError:
+        data = zlib.decompress(base64.b85decode(_DECISION_TREE_Z85))
+    return json.loads(data)
+
+
+def predict_nucleotide_plan(features: dict[str, float]) -> dict:
+    """Apply the EasyMSA priority rule, domain guard and trained CART in that order."""
+    n = features["n_sequences"]
+    median = features["length_median"]
+    in_domain = 20 <= n <= 10000 and 127 <= median <= 10073
+    probabilities = {}
+    if n >= 10000:
+        plan, route = "halign5", "forced_n_gte_10000"
+    elif not in_domain:
+        guarded = (
+            3000 <= n < 10000
+            and 10073 < median <= 1000000
+            and features["length_std"] / median <= 0.02
+            and features["similarity_mean"] >= 0.99
+        )
+        if guarded:
+            plan, route = "halign5", "guarded_out_of_domain"
+        else:
+            plan, route = "minipoa", "out_of_domain_fallback"
+    else:
+        node = _decision_tree()["tree"]
+        while "prediction" not in node:
+            left = features[node["feature"]] <= float(node["threshold"])
+            node = node["left"] if left else node["right"]
+        plan, route = str(node["prediction"]), "decision_tree"
+        counts = node["class_counts"]
+        total = sum(float(v) for v in counts.values())
+        probabilities = {str(k): round(float(v) / total, 8) for k, v in sorted(counts.items())}
+    return {
+        "model_id": MODEL_ID,
+        "selected_plan": plan,
+        "selection_route": route,
+        "in_domain": in_domain,
+        "probabilities": probabilities,
+        "features": features,
+    }
+
+
 def recommend_method(
     alphabet: str,
     n: int,
     median_length: float,
     similarity: float | None = None,
     available_local_tools: tuple[str, ...] = (),
+    *,
+    selector_features: dict[str, float] | None = None,
+    platform: str | None = None,
 ) -> dict:
-    """Explain the routing heuristic. Cloud auto delegates nucleotide selection to the server and uses SuperMUSCLE for proteins."""
-    mode = None
-    if alphabet == "protein":
-        method = next((t for t in PROTEIN_TOOLS if t in available_local_tools), "supermuscle")
-        reason = (
-            "Protein cohorts use SuperMUSCLE on EasyMSA cloud "
-            "(or local SuperMUSCLE / MAFFT / MUSCLE 5 / Clustal Omega)."
-        )
-    elif alphabet not in {"dna", "rna"}:
-        method, reason = None, "Check the alphabet and nonempty records before alignment."
-    elif n >= 10000:
-        method, reason = "halign3", "The high-throughput guard applies at 10,000 sequences."
-    elif median_length >= 15000:
-        method, reason = "fmalign2_mafft", "Long sequences favor FMAlign2 with MAFFT."
-    elif n >= 200 and similarity is not None and similarity >= 0.65:
-        method, reason = "halign3", "High sampled k-mer overlap in a large cohort."
-    elif n >= 200 and (similarity is None or similarity >= 0.15):
-        method, reason = "minipoa", "Consider partial-order alignment for this intermediate cohort."
-    else:
-        method, reason = "mafft", "Small or divergent cohort suitable for MAFFT."
-    if method in ("supermuscle", "muscle5"):
+    """Keep the cohort recommendation independent of installed local executables."""
+    method = mode = decision = None
+    protein = alphabet == "protein"
+    if protein:
+        method = "supermuscle"
         mode = "align" if n <= 500 else "super5"
-    elif method == "mafft":
-        mode = "localpair" if n < 200 else "auto"
-    elif method == "muscle":
-        mode = "-align" if n <= 1000 else "-super5"
-    return {"recommended_method": method, "recommended_mode": mode, "rationale": reason}
+        reason = (
+            "Protein cohorts use in-house SuperMUSCLE (EasyMSA cloud or cross-platform local CLI; "
+            "legacy local fallbacks: MAFFT, MUSCLE 5, Clustal Omega)."
+        )
+    elif alphabet not in {"dna", "rna"} or n < 1:
+        reason = "Check the alphabet and nonempty records before alignment."
+    else:
+        if selector_features is None:
+            # Compatibility for callers with only summary statistics. Inspection supplies all eight.
+            selector_features = {
+                "n_sequences": float(n),
+                "length_median": float(median_length),
+                "length_std": 0.0,
+                "gc_std": 0.02,
+                "kmer_distinct": float(min(1024, max(1, int(median_length)))),
+                "kmer_diversity": 0.2,
+                "similarity_mean": 0.8 if similarity is None else float(similarity),
+                "similarity_std": 0.05,
+            }
+        decision = predict_nucleotide_plan(selector_features)
+        plan = decision["selected_plan"]
+        if plan == "mafft_auto":
+            method, mode = "mafft", "auto"
+            reason = "EasyMSA CART decision tree selected MAFFT (--auto) for this cohort."
+        else:
+            method, label = {
+                "halign5": ("halign3", "HAlign-5 (method='halign3')"),
+                "fmalign2_mafft": ("fmalign2_mafft", "FMAlign2 (method='fmalign2_mafft')"),
+                "minipoa": ("minipoa", "minipoa"),
+            }[plan]
+            reason = f"EasyMSA selector ({decision['selection_route']}) selected in-house {label}."
+
+    inhouse = method in INHOUSE_METHODS
+    installed = bool(method and TOOL_KEY.get(method, method) in available_local_tools)
+    compatible = {"supermuscle"} if protein else set(INHOUSE_TOOLS) - {"realign_n"}
+    return {
+        "recommended_method": method,
+        "recommended_mode": mode,
+        "rationale": reason,
+        "selector_decision": decision,
+        "resolved_local_method": (
+            resolve_auto_method(method, protein, available_local_tools) if method else None
+        ),
+        "inhouse_recommended": inhouse,
+        "recommended_tool_available": installed,
+        "inhouse_tool_available": bool(method and compatible.intersection(available_local_tools)),
+        "recommended_install_hint": (
+            install_hint(method, platform=platform) if inhouse and not installed else None
+        ),
+    }
+
+
+def _length_ranks(histogram: sqlite3.Cursor, positions: set[int]) -> dict[int, int]:
+    values = {}
+    index = 0
+    for length, count in histogram:
+        for rank in positions:
+            if index <= rank < index + count:
+                values[rank] = length
+        index += count
+        if len(values) == len(positions):
+            break
+    return values
 
 
 def _lengths(db: sqlite3.Connection, n: int, total: int, squares: int) -> dict:
@@ -460,13 +734,9 @@ def _lengths(db: sqlite3.Connection, n: int, total: int, squares: int) -> dict:
     if n:
         ranks = [(n - 1) * i / 4 for i in range(5)]
         positions = {int(r) for r in ranks} | {min(int(r) + 1, n - 1) for r in ranks}
-        values = {}
-        index = 0
-        for length, count in db.execute("SELECT width, count FROM lengths ORDER BY width"):
-            for rank in positions:
-                if index <= rank < index + count:
-                    values[rank] = length
-            index += count
+        values = _length_ranks(
+            db.execute("SELECT width, count FROM lengths ORDER BY width"), positions
+        )
         for key, rank in zip(("min", "p25", "median", "p75", "max"), ranks):
             low = int(rank)
             result[key] = values[low] + (values[min(low + 1, n - 1)] - values[low]) * (rank - low)
@@ -484,38 +754,138 @@ def _window(sequence: str) -> str:
 
 def _nt_kmer_mask(sequence: str) -> int:
     """One bit per distinct unambiguous 7-mer, in A/C/G/T lexical order."""
-    if len(sequence) < K:
+    return _word_mask(_window(sequence), K)
+
+
+def _nt_5mer_mask(bases_t: str) -> int:
+    """Scan every 5-mer, including the four windows crossing each chunk boundary."""
+    step = 65536
+    mask = 0
+    for start in range(0, len(bases_t) - 4, step):
+        mask |= _word_mask(bases_t[start : start + step + 4], 5)
+        if mask.bit_count() == 1024:
+            break
+    return mask
+
+
+def _word_mask(sequence: str, k: int) -> int:
+    if len(sequence) < k:
         return 0
-    data = _window(sequence).encode("ascii", "replace").translate(_NT_CODES)
+    space = 1 << (2 * k)
+    # U and T share code 3. Ambiguities split canonical runs in both implementations.
+    data = sequence.encode("ascii", "replace").translate(_NT_CODES)
     np = _numpy()
     if np is None:
-        packed = bytearray(_WORD_SPACE // 8)
+        packed = bytearray(space // 8)
         for run in data.split(b"\x10"):
-            if len(run) < K:
+            if len(run) < k:
                 continue
             word = 0
-            for code in run[: K - 1]:
+            for code in run[: k - 1]:
                 word = (word << 2) | code
-            for code in run[K - 1 :]:
-                word = ((word << 2) | code) & (_WORD_SPACE - 1)
+            for code in run[k - 1 :]:
+                word = ((word << 2) | code) & (space - 1)
                 packed[word >> 3] |= 1 << (word & 7)
         return int.from_bytes(packed, "little")
 
     codes = np.frombuffer(data, dtype=np.uint8).astype(np.uint16)
-    size = len(codes) - K + 1
-    words = codes[:size] << (2 * (K - 1))
+    size = len(codes) - k + 1
+    words = codes[:size] << (2 * (k - 1))
     # Track invalid windows separately: the sentinel can overflow a 14-bit word.
     flags = codes[:size].copy() if codes.max() > 3 else None
-    for offset in range(1, K):
+    for offset in range(1, k):
         part = codes[offset : offset + size]
-        words |= part << (2 * (K - 1 - offset))
+        words |= part << (2 * (k - 1 - offset))
         if flags is not None:
             flags |= part
     if flags is not None:
         words = words[flags < 4]
-    present = np.zeros(_WORD_SPACE, dtype=np.bool_)
+    present = np.zeros(space, dtype=np.bool_)
     present[words] = True
     return int.from_bytes(np.packbits(present, bitorder="little"), "little")
+
+
+def _selector_pairs(size: int):
+    """Uniform unordered pairs in lexicographic order, without a quadratic pair list."""
+    total = size * (size - 1) // 2
+    if total <= MAX_PAIRS:
+        yield from combinations(range(size), 2)
+        return
+    # Each successive first index accounts for one fewer pair. Walk the sorted
+    # ranks once, carrying the rank of the first pair in the current row.
+    first = start = 0
+    for rank in sorted(random.Random(SELECTOR_SEED).sample(range(total), MAX_PAIRS)):
+        while rank >= start + size - first - 1:
+            start += size - first - 1
+            first += 1
+        yield first, first + 1 + rank - start
+
+
+@dataclass
+class _Moments:
+    """Welford's running sample variance."""
+
+    n: int = 0
+    mean: float = 0.0
+    m2: float = 0.0
+
+    def add(self, value: float) -> None:
+        self.n += 1
+        delta = value - self.mean
+        self.mean += delta / self.n
+        self.m2 += delta * (value - self.mean)
+
+    def stdev(self) -> float:
+        return math.sqrt(self.m2 / (self.n - 1)) if self.n > 1 else 0.0
+
+
+class _NucleotideFeatures:
+    """Collect uniform-jaccard-2000-v1 statistics in the FASTA inspection pass."""
+
+    def __init__(self):
+        self.length = _Moments()
+        self.gc = _Moments()
+        self.masks: list[int] = []
+        self.rng = random.Random(SELECTOR_SEED)
+
+    def observe(self, bases: str, counts: dict[str, int]) -> None:
+        self.length.add(len(bases))
+        gc = counts.get("G", 0) + counts.get("C", 0)
+        canonical = gc + counts.get("A", 0) + counts.get("T", 0) + counts.get("U", 0)
+        self.gc.add(gc / canonical if canonical else 0.0)
+        # Draw the reservoir slot before scanning so discarded rows cost no 5-mer work.
+        if len(self.masks) < KMER_SAMPLE_SIZE:
+            self.masks.append(_nt_5mer_mask(bases))
+        elif (slot := self.rng.randrange(self.length.n)) < KMER_SAMPLE_SIZE:
+            self.masks[slot] = _nt_5mer_mask(bases)
+
+    def features(self, db: sqlite3.Connection, raw_median: float, gapped_or_empty: bool) -> dict:
+        n = self.length.n
+        median = raw_median
+        if gapped_or_empty:
+            ranks = {(n - 1) // 2, n // 2}
+            rows = db.execute("SELECT width, effective FROM lengths ORDER BY width")
+            median = statistics.fmean(_length_ranks(rows, ranks).values())
+        union = total = 0
+        for mask in self.masks:
+            union |= mask
+            total += mask.bit_count()
+        distinct = union.bit_count()
+        similarities = []
+        for i, j in _selector_pairs(len(self.masks)):
+            a, b = self.masks[i], self.masks[j]
+            size = (a | b).bit_count()
+            similarities.append((a & b).bit_count() / size if size else 1.0)
+        return {
+            "n_sequences": float(n),
+            "length_median": float(median),
+            "length_std": self.length.stdev(),
+            "gc_std": self.gc.stdev(),
+            "kmer_distinct": float(distinct),
+            "kmer_diversity": distinct / total if total else 0.0,
+            "similarity_mean": statistics.fmean(similarities) if similarities else 1.0,
+            "similarity_std": statistics.stdev(similarities) if len(similarities) > 1 else 0.0,
+        }
 
 
 @cache
@@ -614,17 +984,31 @@ def inspect_fasta(input_path: str, sample_pairs: int = 200) -> dict:
     duplicate_ids, reversed_ids, scores = [], [], []
     reference = reference_id = None
     detector = AlphabetDetector(input_path)
+    selector = _NucleotideFeatures()
     with temporary_index() as db:
         db.execute("CREATE TABLE ids (id TEXT PRIMARY KEY, copies INTEGER) WITHOUT ROWID")
-        db.execute("CREATE TABLE lengths (width INTEGER PRIMARY KEY, count INTEGER)")
+        # Raw and effective histograms share one upsert for the common ungapped case.
+        db.execute(
+            "CREATE TABLE lengths (width INTEGER PRIMARY KEY, count INTEGER, effective INTEGER)"
+        )
         for n, record in enumerate(read_fasta(input_path), 1):
             identifier, row = record.id, record.sequence.upper()
             width = len(row)
             total += width
             squares += width * width
+            row_counts = _row_counts(row)
+            counts.update(row_counts)
+            ungapped = width - row_counts.get("-", 0) - row_counts.get(".", 0)
             db.execute(
-                "INSERT INTO lengths VALUES (?,1) ON CONFLICT DO UPDATE SET count=count+1", (width,)
+                "INSERT INTO lengths VALUES (?,1,?) ON CONFLICT DO UPDATE SET "
+                "count=count+1, effective=effective+excluded.effective",
+                (width, 0 < ungapped == width),
             )
+            if 0 < ungapped < width:
+                db.execute(
+                    "INSERT INTO lengths VALUES (?,0,1) ON CONFLICT DO UPDATE SET effective=effective+1",
+                    (ungapped,),
+                )
             if not db.execute("INSERT OR IGNORE INTO ids VALUES (?,1)", (identifier,)).rowcount:
                 duplicates += 1
                 if (
@@ -634,15 +1018,14 @@ def inspect_fasta(input_path: str, sample_pairs: int = 200) -> dict:
                     ).rowcount
                 ):
                     duplicate_ids.append(identifier[:128])
-            row_counts = _row_counts(row)
-            counts.update(row_counts)
             letters = row_counts.keys() - GAPS
             if not letters:
                 empty += 1
                 continue
             nucleotide = detector.observe_letters(letters)
-            bases = row.translate(_GAP_STRIP) if "-" in row_counts or "." in row_counts else row
+            bases = row.translate(_GAP_STRIP) if ungapped < width else row
             if nucleotide:
+                selector.observe(bases, row_counts)
                 cds += int(_looks_coding(bases, letters))
             if len(scores) >= sample_pairs or n > sample_pairs + 1:
                 continue
@@ -662,11 +1045,12 @@ def inspect_fasta(input_path: str, sample_pairs: int = 200) -> dict:
                     if len(reversed_ids) < MAX_EXAMPLES:
                         reversed_ids.append(identifier[:128])
         lengths = _lengths(db, n, total, squares)
+        gaps = counts["-"] + counts["."]
+        alphabet = detector.alphabet
+        nt = alphabet in ("dna", "rna")
+        features = selector.features(db, lengths["median"], bool(gaps or empty)) if nt else None
 
-    gaps = counts["-"] + counts["."]
     invalid = sum(counts[c] for c in detector.letters - AA)
-    alphabet = detector.alphabet
-    nt = alphabet in ("dna", "rna")
     canonical = sum(counts[c] for c in "ACGTU")
     ambiguous = sum(counts[c] for c in ("BXZJ" if alphabet == "protein" else "RYSWKMBDHVN"))
     similarity = statistics.fmean(scores) if scores else None
@@ -734,7 +1118,14 @@ def inspect_fasta(input_path: str, sample_pairs: int = 200) -> dict:
         },
         "recommended_backend": pref["default_backend"],
         "scale_tier": "large" if n >= 10000 else "medium" if n >= 200 else "small",
-        **recommend_method(alphabet, n, lengths["median"], similarity, tuple(tools)),
+        **recommend_method(
+            alphabet,
+            n - empty if nt else n,
+            lengths["median"],
+            similarity,
+            tuple(tools),
+            selector_features=features,
+        ),
     }
 
 
@@ -814,7 +1205,9 @@ CGTGAGGTGACTAACTGACCTCCGTCGGTCCGAATGAAATCCTGT
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Local FASTA inspection and EasyMSA preference management")
+    parser = argparse.ArgumentParser(
+        description="Local FASTA inspection and EasyMSA preference management"
+    )
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--input", type=Path)
     group.add_argument("--demo", action="store_true")

@@ -1,0 +1,1625 @@
+{
+  "model_type": "decision_tree",
+  "model_family": "builtin",
+  "max_depth": 12,
+  "min_samples_split": 40,
+  "min_gain": 0.0,
+  "feature_names": [
+    "n_sequences",
+    "length_median",
+    "length_std",
+    "gc_std",
+    "kmer_distinct",
+    "kmer_diversity",
+    "similarity_mean",
+    "similarity_std"
+  ],
+  "tree": {
+    "feature": "n_sequences",
+    "threshold": 9999.5,
+    "left": {
+      "feature": "length_std",
+      "threshold": 150.68354034423828,
+      "left": {
+        "feature": "length_std",
+        "threshold": 21.798693656921383,
+        "left": {
+          "feature": "length_std",
+          "threshold": 0.01581138838082552,
+          "left": {
+            "feature": "kmer_diversity",
+            "threshold": 0.012717028614133595,
+            "left": {
+              "feature": "similarity_mean",
+              "threshold": 0.5560773313045501,
+              "left": {
+                "prediction": "fmalign2_mafft",
+                "class_counts": {
+                  "minipoa": 4,
+                  "mafft_auto": 0,
+                  "fmalign2_mafft": 116,
+                  "halign5": 1
+                },
+                "leaf_id": 6
+              },
+              "right": {
+                "feature": "length_median",
+                "threshold": 375.00001525878906,
+                "left": {
+                  "prediction": "minipoa",
+                  "leaf_id": 8,
+                  "class_counts": {
+                    "minipoa": 12,
+                    "mafft_auto": 0,
+                    "fmalign2_mafft": 6,
+                    "halign5": 3
+                  }
+                },
+                "right": {
+                  "prediction": "fmalign2_mafft",
+                  "class_counts": {
+                    "minipoa": 16,
+                    "mafft_auto": 0,
+                    "fmalign2_mafft": 196,
+                    "halign5": 11
+                  },
+                  "leaf_id": 9
+                }
+              }
+            },
+            "right": {
+              "feature": "kmer_distinct",
+              "threshold": 898.0000305175781,
+              "left": {
+                "feature": "similarity_mean",
+                "threshold": 0.3856309801340103,
+                "left": {
+                  "feature": "kmer_diversity",
+                  "threshold": 0.01773555856198072,
+                  "left": {
+                    "prediction": "fmalign2_mafft",
+                    "class_counts": {
+                      "minipoa": 16,
+                      "mafft_auto": 0,
+                      "fmalign2_mafft": 122,
+                      "halign5": 5
+                    },
+                    "leaf_id": 13
+                  },
+                  "right": {
+                    "feature": "similarity_std",
+                    "threshold": 0.0710061825811863,
+                    "left": {
+                      "feature": "kmer_diversity",
+                      "threshold": 0.02837940026074648,
+                      "left": {
+                        "prediction": "fmalign2_mafft",
+                        "class_counts": {
+                          "minipoa": 30,
+                          "mafft_auto": 0,
+                          "fmalign2_mafft": 43,
+                          "halign5": 1
+                        },
+                        "leaf_id": 16
+                      },
+                      "right": {
+                        "prediction": "minipoa",
+                        "class_counts": {
+                          "minipoa": 49,
+                          "mafft_auto": 0,
+                          "fmalign2_mafft": 25,
+                          "halign5": 2
+                        },
+                        "leaf_id": 17
+                      }
+                    },
+                    "right": {
+                      "prediction": "halign5",
+                      "class_counts": {
+                        "minipoa": 43,
+                        "mafft_auto": 0,
+                        "fmalign2_mafft": 1,
+                        "halign5": 6
+                      },
+                      "leaf_id": 18
+                    }
+                  }
+                },
+                "right": {
+                  "prediction": "minipoa",
+                  "class_counts": {
+                    "minipoa": 182,
+                    "mafft_auto": 0,
+                    "fmalign2_mafft": 2,
+                    "halign5": 3
+                  },
+                  "leaf_id": 19
+                }
+              },
+              "right": {
+                "feature": "similarity_std",
+                "threshold": 0.07191747799515724,
+                "left": {
+                  "feature": "similarity_mean",
+                  "threshold": 0.7787729799747467,
+                  "left": {
+                    "prediction": "fmalign2_mafft",
+                    "leaf_id": 22,
+                    "class_counts": {
+                      "minipoa": 12,
+                      "mafft_auto": 0,
+                      "fmalign2_mafft": 46,
+                      "halign5": 2
+                    }
+                  },
+                  "right": {
+                    "prediction": "minipoa",
+                    "leaf_id": 23,
+                    "class_counts": {
+                      "minipoa": 49,
+                      "mafft_auto": 0,
+                      "fmalign2_mafft": 40,
+                      "halign5": 0
+                    }
+                  }
+                },
+                "right": {
+                  "feature": "similarity_mean",
+                  "threshold": 0.5890372693538665,
+                  "left": {
+                    "feature": "kmer_diversity",
+                    "threshold": 0.01773555856198072,
+                    "left": {
+                      "prediction": "fmalign2_mafft",
+                      "class_counts": {
+                        "minipoa": 40,
+                        "mafft_auto": 0,
+                        "fmalign2_mafft": 145,
+                        "halign5": 16
+                      },
+                      "leaf_id": 26
+                    },
+                    "right": {
+                      "feature": "similarity_mean",
+                      "threshold": 0.4358202964067459,
+                      "left": {
+                        "prediction": "halign5",
+                        "class_counts": {
+                          "minipoa": 43,
+                          "mafft_auto": 0,
+                          "fmalign2_mafft": 1,
+                          "halign5": 6
+                        },
+                        "leaf_id": 28
+                      },
+                      "right": {
+                        "prediction": "minipoa",
+                        "class_counts": {
+                          "minipoa": 47,
+                          "mafft_auto": 0,
+                          "fmalign2_mafft": 2,
+                          "halign5": 1
+                        },
+                        "leaf_id": 29
+                      }
+                    }
+                  },
+                  "right": {
+                    "prediction": "minipoa",
+                    "leaf_id": 30,
+                    "class_counts": {
+                      "minipoa": 22,
+                      "mafft_auto": 0,
+                      "fmalign2_mafft": 0,
+                      "halign5": 2
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "right": {
+            "feature": "similarity_mean",
+            "threshold": 0.4124351292848587,
+            "left": {
+              "feature": "length_std",
+              "threshold": 3.2173217535018916,
+              "left": {
+                "feature": "kmer_diversity",
+                "threshold": 0.07823829725384712,
+                "left": {
+                  "feature": "kmer_diversity",
+                  "threshold": 0.01330694044008851,
+                  "left": {
+                    "feature": "n_sequences",
+                    "threshold": 350.00001525878906,
+                    "left": {
+                      "feature": "length_median",
+                      "threshold": 259.00001525878906,
+                      "left": {
+                        "prediction": "minipoa",
+                        "class_counts": {
+                          "minipoa": 120,
+                          "mafft_auto": 4,
+                          "fmalign2_mafft": 3,
+                          "halign5": 26
+                        },
+                        "leaf_id": 37
+                      },
+                      "right": {
+                        "prediction": "halign5",
+                        "class_counts": {
+                          "minipoa": 39,
+                          "mafft_auto": 2,
+                          "fmalign2_mafft": 4,
+                          "halign5": 33
+                        },
+                        "leaf_id": 38
+                      }
+                    },
+                    "right": {
+                      "feature": "n_sequences",
+                      "threshold": 3000.0001220703125,
+                      "left": {
+                        "prediction": "mafft_auto",
+                        "class_counts": {
+                          "minipoa": 117,
+                          "mafft_auto": 232,
+                          "fmalign2_mafft": 0,
+                          "halign5": 12
+                        },
+                        "leaf_id": 40
+                      },
+                      "right": {
+                        "prediction": "halign5",
+                        "class_counts": {
+                          "minipoa": 5,
+                          "mafft_auto": 8,
+                          "fmalign2_mafft": 0,
+                          "halign5": 72
+                        },
+                        "leaf_id": 41
+                      }
+                    }
+                  },
+                  "right": {
+                    "prediction": "minipoa",
+                    "leaf_id": 42,
+                    "class_counts": {
+                      "minipoa": 55,
+                      "mafft_auto": 0,
+                      "fmalign2_mafft": 0,
+                      "halign5": 10
+                    }
+                  }
+                },
+                "right": {
+                  "prediction": "halign5",
+                  "leaf_id": 43,
+                  "class_counts": {
+                    "minipoa": 20,
+                    "mafft_auto": 3,
+                    "fmalign2_mafft": 0,
+                    "halign5": 9
+                  }
+                }
+              },
+              "right": {
+                "feature": "length_std",
+                "threshold": 11.559727191925049,
+                "left": {
+                  "feature": "kmer_diversity",
+                  "threshold": 0.01635562907904386,
+                  "left": {
+                    "feature": "n_sequences",
+                    "threshold": 350.00001525878906,
+                    "left": {
+                      "feature": "length_median",
+                      "threshold": 259.00001525878906,
+                      "left": {
+                        "prediction": "minipoa",
+                        "class_counts": {
+                          "minipoa": 120,
+                          "mafft_auto": 4,
+                          "fmalign2_mafft": 3,
+                          "halign5": 26
+                        },
+                        "leaf_id": 48
+                      },
+                      "right": {
+                        "prediction": "halign5",
+                        "class_counts": {
+                          "minipoa": 39,
+                          "mafft_auto": 2,
+                          "fmalign2_mafft": 4,
+                          "halign5": 33
+                        },
+                        "leaf_id": 49
+                      }
+                    },
+                    "right": {
+                      "feature": "n_sequences",
+                      "threshold": 3000.0001220703125,
+                      "left": {
+                        "prediction": "mafft_auto",
+                        "class_counts": {
+                          "minipoa": 117,
+                          "mafft_auto": 232,
+                          "fmalign2_mafft": 0,
+                          "halign5": 12
+                        },
+                        "leaf_id": 51
+                      },
+                      "right": {
+                        "prediction": "halign5",
+                        "class_counts": {
+                          "minipoa": 5,
+                          "mafft_auto": 8,
+                          "fmalign2_mafft": 0,
+                          "halign5": 72
+                        },
+                        "leaf_id": 52
+                      }
+                    }
+                  },
+                  "right": {
+                    "feature": "n_sequences",
+                    "threshold": 350.00001525878906,
+                    "left": {
+                      "feature": "length_median",
+                      "threshold": 259.00001525878906,
+                      "left": {
+                        "prediction": "minipoa",
+                        "class_counts": {
+                          "minipoa": 120,
+                          "mafft_auto": 4,
+                          "fmalign2_mafft": 3,
+                          "halign5": 26
+                        },
+                        "leaf_id": 55
+                      },
+                      "right": {
+                        "prediction": "halign5",
+                        "class_counts": {
+                          "minipoa": 39,
+                          "mafft_auto": 2,
+                          "fmalign2_mafft": 4,
+                          "halign5": 33
+                        },
+                        "leaf_id": 56
+                      }
+                    },
+                    "right": {
+                      "feature": "n_sequences",
+                      "threshold": 3000.0001220703125,
+                      "left": {
+                        "prediction": "mafft_auto",
+                        "class_counts": {
+                          "minipoa": 117,
+                          "mafft_auto": 232,
+                          "fmalign2_mafft": 0,
+                          "halign5": 12
+                        },
+                        "leaf_id": 58
+                      },
+                      "right": {
+                        "prediction": "halign5",
+                        "class_counts": {
+                          "minipoa": 5,
+                          "mafft_auto": 8,
+                          "fmalign2_mafft": 0,
+                          "halign5": 72
+                        },
+                        "leaf_id": 59
+                      }
+                    }
+                  }
+                },
+                "right": {
+                  "feature": "gc_std",
+                  "threshold": 0.017234529368579384,
+                  "left": {
+                    "feature": "n_sequences",
+                    "threshold": 350.00001525878906,
+                    "left": {
+                      "feature": "length_median",
+                      "threshold": 259.00001525878906,
+                      "left": {
+                        "prediction": "minipoa",
+                        "class_counts": {
+                          "minipoa": 120,
+                          "mafft_auto": 4,
+                          "fmalign2_mafft": 3,
+                          "halign5": 26
+                        },
+                        "leaf_id": 63
+                      },
+                      "right": {
+                        "prediction": "halign5",
+                        "class_counts": {
+                          "minipoa": 39,
+                          "mafft_auto": 2,
+                          "fmalign2_mafft": 4,
+                          "halign5": 33
+                        },
+                        "leaf_id": 64
+                      }
+                    },
+                    "right": {
+                      "feature": "n_sequences",
+                      "threshold": 3000.0001220703125,
+                      "left": {
+                        "prediction": "mafft_auto",
+                        "class_counts": {
+                          "minipoa": 117,
+                          "mafft_auto": 232,
+                          "fmalign2_mafft": 0,
+                          "halign5": 12
+                        },
+                        "leaf_id": 66
+                      },
+                      "right": {
+                        "prediction": "halign5",
+                        "class_counts": {
+                          "minipoa": 5,
+                          "mafft_auto": 8,
+                          "fmalign2_mafft": 0,
+                          "halign5": 72
+                        },
+                        "leaf_id": 67
+                      }
+                    }
+                  },
+                  "right": {
+                    "prediction": "mafft_auto",
+                    "leaf_id": 68,
+                    "class_counts": {
+                      "minipoa": 3,
+                      "mafft_auto": 6,
+                      "fmalign2_mafft": 1,
+                      "halign5": 10
+                    }
+                  }
+                }
+              }
+            },
+            "right": {
+              "feature": "n_sequences",
+              "threshold": 350.00001525878906,
+              "left": {
+                "feature": "length_std",
+                "threshold": 6.256510972976685,
+                "left": {
+                  "feature": "kmer_diversity",
+                  "threshold": 0.022393359802663323,
+                  "left": {
+                    "feature": "similarity_mean",
+                    "threshold": 0.44961284101009363,
+                    "left": {
+                      "feature": "length_median",
+                      "threshold": 259.00001525878906,
+                      "left": {
+                        "prediction": "minipoa",
+                        "class_counts": {
+                          "minipoa": 120,
+                          "mafft_auto": 4,
+                          "fmalign2_mafft": 3,
+                          "halign5": 26
+                        },
+                        "leaf_id": 74
+                      },
+                      "right": {
+                        "prediction": "halign5",
+                        "class_counts": {
+                          "minipoa": 39,
+                          "mafft_auto": 2,
+                          "fmalign2_mafft": 4,
+                          "halign5": 33
+                        },
+                        "leaf_id": 75
+                      }
+                    },
+                    "right": {
+                      "feature": "kmer_distinct",
+                      "threshold": 902.0000305175781,
+                      "left": {
+                        "prediction": "minipoa",
+                        "class_counts": {
+                          "minipoa": 397,
+                          "mafft_auto": 1,
+                          "fmalign2_mafft": 1,
+                          "halign5": 25
+                        },
+                        "leaf_id": 77
+                      },
+                      "right": {
+                        "prediction": "halign5",
+                        "class_counts": {
+                          "minipoa": 541,
+                          "mafft_auto": 1,
+                          "fmalign2_mafft": 2,
+                          "halign5": 126
+                        },
+                        "leaf_id": 78
+                      }
+                    }
+                  },
+                  "right": {
+                    "feature": "similarity_mean",
+                    "threshold": 0.44961284101009363,
+                    "left": {
+                      "feature": "length_median",
+                      "threshold": 259.00001525878906,
+                      "left": {
+                        "prediction": "minipoa",
+                        "class_counts": {
+                          "minipoa": 120,
+                          "mafft_auto": 4,
+                          "fmalign2_mafft": 3,
+                          "halign5": 26
+                        },
+                        "leaf_id": 81
+                      },
+                      "right": {
+                        "prediction": "halign5",
+                        "class_counts": {
+                          "minipoa": 39,
+                          "mafft_auto": 2,
+                          "fmalign2_mafft": 4,
+                          "halign5": 33
+                        },
+                        "leaf_id": 82
+                      }
+                    },
+                    "right": {
+                      "feature": "kmer_distinct",
+                      "threshold": 902.0000305175781,
+                      "left": {
+                        "prediction": "minipoa",
+                        "class_counts": {
+                          "minipoa": 397,
+                          "mafft_auto": 1,
+                          "fmalign2_mafft": 1,
+                          "halign5": 25
+                        },
+                        "leaf_id": 84
+                      },
+                      "right": {
+                        "prediction": "halign5",
+                        "class_counts": {
+                          "minipoa": 541,
+                          "mafft_auto": 1,
+                          "fmalign2_mafft": 2,
+                          "halign5": 126
+                        },
+                        "leaf_id": 85
+                      }
+                    }
+                  }
+                },
+                "right": {
+                  "feature": "gc_std",
+                  "threshold": 0.003815047326497733,
+                  "left": {
+                    "feature": "similarity_mean",
+                    "threshold": 0.44961284101009363,
+                    "left": {
+                      "feature": "length_median",
+                      "threshold": 259.00001525878906,
+                      "left": {
+                        "prediction": "minipoa",
+                        "class_counts": {
+                          "minipoa": 120,
+                          "mafft_auto": 4,
+                          "fmalign2_mafft": 3,
+                          "halign5": 26
+                        },
+                        "leaf_id": 89
+                      },
+                      "right": {
+                        "prediction": "halign5",
+                        "class_counts": {
+                          "minipoa": 39,
+                          "mafft_auto": 2,
+                          "fmalign2_mafft": 4,
+                          "halign5": 33
+                        },
+                        "leaf_id": 90
+                      }
+                    },
+                    "right": {
+                      "feature": "kmer_distinct",
+                      "threshold": 902.0000305175781,
+                      "left": {
+                        "prediction": "minipoa",
+                        "class_counts": {
+                          "minipoa": 397,
+                          "mafft_auto": 1,
+                          "fmalign2_mafft": 1,
+                          "halign5": 25
+                        },
+                        "leaf_id": 92
+                      },
+                      "right": {
+                        "prediction": "halign5",
+                        "class_counts": {
+                          "minipoa": 541,
+                          "mafft_auto": 1,
+                          "fmalign2_mafft": 2,
+                          "halign5": 126
+                        },
+                        "leaf_id": 93
+                      }
+                    }
+                  },
+                  "right": {
+                    "feature": "similarity_mean",
+                    "threshold": 0.44961284101009363,
+                    "left": {
+                      "feature": "length_median",
+                      "threshold": 259.00001525878906,
+                      "left": {
+                        "prediction": "minipoa",
+                        "class_counts": {
+                          "minipoa": 120,
+                          "mafft_auto": 4,
+                          "fmalign2_mafft": 3,
+                          "halign5": 26
+                        },
+                        "leaf_id": 96
+                      },
+                      "right": {
+                        "prediction": "halign5",
+                        "class_counts": {
+                          "minipoa": 39,
+                          "mafft_auto": 2,
+                          "fmalign2_mafft": 4,
+                          "halign5": 33
+                        },
+                        "leaf_id": 97
+                      }
+                    },
+                    "right": {
+                      "feature": "kmer_distinct",
+                      "threshold": 902.0000305175781,
+                      "left": {
+                        "prediction": "minipoa",
+                        "class_counts": {
+                          "minipoa": 397,
+                          "mafft_auto": 1,
+                          "fmalign2_mafft": 1,
+                          "halign5": 25
+                        },
+                        "leaf_id": 99
+                      },
+                      "right": {
+                        "prediction": "halign5",
+                        "class_counts": {
+                          "minipoa": 541,
+                          "mafft_auto": 1,
+                          "fmalign2_mafft": 2,
+                          "halign5": 126
+                        },
+                        "leaf_id": 100
+                      }
+                    }
+                  }
+                }
+              },
+              "right": {
+                "feature": "kmer_diversity",
+                "threshold": 0.0015895102987997232,
+                "left": {
+                  "feature": "similarity_mean",
+                  "threshold": 0.5828972756862639,
+                  "left": {
+                    "feature": "n_sequences",
+                    "threshold": 3000.0001220703125,
+                    "left": {
+                      "feature": "similarity_mean",
+                      "threshold": 0.5633683502674103,
+                      "left": {
+                        "prediction": "mafft_auto",
+                        "class_counts": {
+                          "minipoa": 117,
+                          "mafft_auto": 232,
+                          "fmalign2_mafft": 0,
+                          "halign5": 12
+                        },
+                        "leaf_id": 105
+                      },
+                      "right": {
+                        "feature": "length_std",
+                        "threshold": 18.589785575866696,
+                        "left": {
+                          "prediction": "minipoa",
+                          "class_counts": {
+                            "minipoa": 210,
+                            "mafft_auto": 27,
+                            "fmalign2_mafft": 0,
+                            "halign5": 15
+                          },
+                          "leaf_id": 107
+                        },
+                        "right": {
+                          "prediction": "mafft_auto",
+                          "class_counts": {
+                            "minipoa": 28,
+                            "mafft_auto": 23,
+                            "fmalign2_mafft": 1,
+                            "halign5": 11
+                          },
+                          "leaf_id": 108
+                        }
+                      }
+                    },
+                    "right": {
+                      "prediction": "halign5",
+                      "class_counts": {
+                        "minipoa": 5,
+                        "mafft_auto": 8,
+                        "fmalign2_mafft": 0,
+                        "halign5": 72
+                      },
+                      "leaf_id": 109
+                    }
+                  },
+                  "right": {
+                    "feature": "n_sequences",
+                    "threshold": 3000.0001220703125,
+                    "left": {
+                      "feature": "length_std",
+                      "threshold": 18.589785575866696,
+                      "left": {
+                        "prediction": "minipoa",
+                        "class_counts": {
+                          "minipoa": 210,
+                          "mafft_auto": 27,
+                          "fmalign2_mafft": 0,
+                          "halign5": 15
+                        },
+                        "leaf_id": 112
+                      },
+                      "right": {
+                        "prediction": "mafft_auto",
+                        "class_counts": {
+                          "minipoa": 28,
+                          "mafft_auto": 23,
+                          "fmalign2_mafft": 1,
+                          "halign5": 11
+                        },
+                        "leaf_id": 113
+                      }
+                    },
+                    "right": {
+                      "prediction": "halign5",
+                      "class_counts": {
+                        "minipoa": 5,
+                        "mafft_auto": 8,
+                        "fmalign2_mafft": 0,
+                        "halign5": 72
+                      },
+                      "leaf_id": 114
+                    }
+                  }
+                },
+                "right": {
+                  "feature": "similarity_mean",
+                  "threshold": 0.5975086390972136,
+                  "left": {
+                    "feature": "n_sequences",
+                    "threshold": 3000.0001220703125,
+                    "left": {
+                      "feature": "similarity_mean",
+                      "threshold": 0.5633683502674103,
+                      "left": {
+                        "prediction": "mafft_auto",
+                        "class_counts": {
+                          "minipoa": 117,
+                          "mafft_auto": 232,
+                          "fmalign2_mafft": 0,
+                          "halign5": 12
+                        },
+                        "leaf_id": 118
+                      },
+                      "right": {
+                        "feature": "length_std",
+                        "threshold": 18.589785575866696,
+                        "left": {
+                          "prediction": "minipoa",
+                          "class_counts": {
+                            "minipoa": 210,
+                            "mafft_auto": 27,
+                            "fmalign2_mafft": 0,
+                            "halign5": 15
+                          },
+                          "leaf_id": 120
+                        },
+                        "right": {
+                          "prediction": "mafft_auto",
+                          "class_counts": {
+                            "minipoa": 28,
+                            "mafft_auto": 23,
+                            "fmalign2_mafft": 1,
+                            "halign5": 11
+                          },
+                          "leaf_id": 121
+                        }
+                      }
+                    },
+                    "right": {
+                      "prediction": "halign5",
+                      "class_counts": {
+                        "minipoa": 5,
+                        "mafft_auto": 8,
+                        "fmalign2_mafft": 0,
+                        "halign5": 72
+                      },
+                      "leaf_id": 122
+                    }
+                  },
+                  "right": {
+                    "feature": "n_sequences",
+                    "threshold": 3000.0001220703125,
+                    "left": {
+                      "feature": "length_std",
+                      "threshold": 18.589785575866696,
+                      "left": {
+                        "prediction": "minipoa",
+                        "class_counts": {
+                          "minipoa": 210,
+                          "mafft_auto": 27,
+                          "fmalign2_mafft": 0,
+                          "halign5": 15
+                        },
+                        "leaf_id": 125
+                      },
+                      "right": {
+                        "prediction": "mafft_auto",
+                        "class_counts": {
+                          "minipoa": 28,
+                          "mafft_auto": 23,
+                          "fmalign2_mafft": 1,
+                          "halign5": 11
+                        },
+                        "leaf_id": 126
+                      }
+                    },
+                    "right": {
+                      "prediction": "halign5",
+                      "class_counts": {
+                        "minipoa": 5,
+                        "mafft_auto": 8,
+                        "fmalign2_mafft": 0,
+                        "halign5": 72
+                      },
+                      "leaf_id": 127
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "right": {
+          "feature": "gc_std",
+          "threshold": 0.0044732235837727785,
+          "left": {
+            "feature": "gc_std",
+            "threshold": 0.0017233621911145747,
+            "left": {
+              "prediction": "minipoa",
+              "leaf_id": 130,
+              "class_counts": {
+                "minipoa": 17,
+                "mafft_auto": 0,
+                "fmalign2_mafft": 0,
+                "halign5": 3
+              }
+            },
+            "right": {
+              "feature": "length_median",
+              "threshold": 3024.2501220703125,
+              "left": {
+                "feature": "similarity_mean",
+                "threshold": 0.7852218449115753,
+                "left": {
+                  "feature": "n_sequences",
+                  "threshold": 350.00001525878906,
+                  "left": {
+                    "feature": "length_std",
+                    "threshold": 21.798745155334473,
+                    "left": {
+                      "feature": "similarity_mean",
+                      "threshold": 0.44961284101009363,
+                      "left": {
+                        "feature": "length_median",
+                        "threshold": 259.00001525878906,
+                        "left": {
+                          "prediction": "minipoa",
+                          "class_counts": {
+                            "minipoa": 120,
+                            "mafft_auto": 4,
+                            "fmalign2_mafft": 3,
+                            "halign5": 26
+                          },
+                          "leaf_id": 137
+                        },
+                        "right": {
+                          "prediction": "halign5",
+                          "class_counts": {
+                            "minipoa": 39,
+                            "mafft_auto": 2,
+                            "fmalign2_mafft": 4,
+                            "halign5": 33
+                          },
+                          "leaf_id": 138
+                        }
+                      },
+                      "right": {
+                        "feature": "kmer_distinct",
+                        "threshold": 902.0000305175781,
+                        "left": {
+                          "prediction": "minipoa",
+                          "class_counts": {
+                            "minipoa": 397,
+                            "mafft_auto": 1,
+                            "fmalign2_mafft": 1,
+                            "halign5": 25
+                          },
+                          "leaf_id": 140
+                        },
+                        "right": {
+                          "prediction": "halign5",
+                          "class_counts": {
+                            "minipoa": 541,
+                            "mafft_auto": 1,
+                            "fmalign2_mafft": 2,
+                            "halign5": 126
+                          },
+                          "leaf_id": 141
+                        }
+                      }
+                    },
+                    "right": {
+                      "feature": "similarity_mean",
+                      "threshold": 0.5779639184474944,
+                      "left": {
+                        "prediction": "fmalign2_mafft",
+                        "class_counts": {
+                          "minipoa": 14,
+                          "mafft_auto": 3,
+                          "fmalign2_mafft": 23,
+                          "halign5": 25
+                        },
+                        "leaf_id": 143
+                      },
+                      "right": {
+                        "feature": "length_std",
+                        "threshold": 65.73450851440428,
+                        "left": {
+                          "prediction": "minipoa",
+                          "class_counts": {
+                            "minipoa": 93,
+                            "mafft_auto": 4,
+                            "fmalign2_mafft": 4,
+                            "halign5": 16
+                          },
+                          "leaf_id": 145
+                        },
+                        "right": {
+                          "prediction": "mafft_auto",
+                          "class_counts": {
+                            "minipoa": 31,
+                            "mafft_auto": 14,
+                            "fmalign2_mafft": 9,
+                            "halign5": 9
+                          },
+                          "leaf_id": 146
+                        }
+                      }
+                    }
+                  },
+                  "right": {
+                    "feature": "n_sequences",
+                    "threshold": 3000.0001220703125,
+                    "left": {
+                      "prediction": "mafft_auto",
+                      "class_counts": {
+                        "minipoa": 145,
+                        "mafft_auto": 255,
+                        "fmalign2_mafft": 1,
+                        "halign5": 23
+                      },
+                      "leaf_id": 148
+                    },
+                    "right": {
+                      "prediction": "halign5",
+                      "class_counts": {
+                        "minipoa": 5,
+                        "mafft_auto": 8,
+                        "fmalign2_mafft": 0,
+                        "halign5": 72
+                      },
+                      "leaf_id": 149
+                    }
+                  }
+                },
+                "right": {
+                  "feature": "gc_std",
+                  "threshold": 0.0034248958108946677,
+                  "left": {
+                    "prediction": "minipoa",
+                    "leaf_id": 151,
+                    "class_counts": {
+                      "minipoa": 24,
+                      "mafft_auto": 0,
+                      "fmalign2_mafft": 0,
+                      "halign5": 1
+                    }
+                  },
+                  "right": {
+                    "feature": "n_sequences",
+                    "threshold": 350.00001525878906,
+                    "left": {
+                      "feature": "length_std",
+                      "threshold": 21.798745155334473,
+                      "left": {
+                        "feature": "kmer_distinct",
+                        "threshold": 902.0000305175781,
+                        "left": {
+                          "prediction": "minipoa",
+                          "class_counts": {
+                            "minipoa": 397,
+                            "mafft_auto": 1,
+                            "fmalign2_mafft": 1,
+                            "halign5": 25
+                          },
+                          "leaf_id": 155
+                        },
+                        "right": {
+                          "prediction": "halign5",
+                          "class_counts": {
+                            "minipoa": 541,
+                            "mafft_auto": 1,
+                            "fmalign2_mafft": 2,
+                            "halign5": 126
+                          },
+                          "leaf_id": 156
+                        }
+                      },
+                      "right": {
+                        "feature": "length_std",
+                        "threshold": 65.73450851440428,
+                        "left": {
+                          "prediction": "minipoa",
+                          "class_counts": {
+                            "minipoa": 93,
+                            "mafft_auto": 4,
+                            "fmalign2_mafft": 4,
+                            "halign5": 16
+                          },
+                          "leaf_id": 158
+                        },
+                        "right": {
+                          "prediction": "mafft_auto",
+                          "class_counts": {
+                            "minipoa": 31,
+                            "mafft_auto": 14,
+                            "fmalign2_mafft": 9,
+                            "halign5": 9
+                          },
+                          "leaf_id": 159
+                        }
+                      }
+                    },
+                    "right": {
+                      "feature": "n_sequences",
+                      "threshold": 3000.0001220703125,
+                      "left": {
+                        "prediction": "mafft_auto",
+                        "class_counts": {
+                          "minipoa": 28,
+                          "mafft_auto": 23,
+                          "fmalign2_mafft": 1,
+                          "halign5": 11
+                        },
+                        "leaf_id": 161
+                      },
+                      "right": {
+                        "prediction": "halign5",
+                        "class_counts": {
+                          "minipoa": 5,
+                          "mafft_auto": 8,
+                          "fmalign2_mafft": 0,
+                          "halign5": 72
+                        },
+                        "leaf_id": 162
+                      }
+                    }
+                  }
+                }
+              },
+              "right": {
+                "feature": "gc_std",
+                "threshold": 0.0022933635627850886,
+                "left": {
+                  "prediction": "halign5",
+                  "leaf_id": 164,
+                  "class_counts": {
+                    "minipoa": 18,
+                    "mafft_auto": 0,
+                    "fmalign2_mafft": 0,
+                    "halign5": 5
+                  }
+                },
+                "right": {
+                  "prediction": "mafft_auto",
+                  "leaf_id": 165,
+                  "class_counts": {
+                    "minipoa": 13,
+                    "mafft_auto": 6,
+                    "fmalign2_mafft": 0,
+                    "halign5": 14
+                  }
+                }
+              }
+            }
+          },
+          "right": {
+            "feature": "length_std",
+            "threshold": 54.56816291809082,
+            "left": {
+              "feature": "similarity_mean",
+              "threshold": 0.5779639184474944,
+              "left": {
+                "feature": "similarity_std",
+                "threshold": 0.06709991022944449,
+                "left": {
+                  "feature": "length_median",
+                  "threshold": 988.5000305175781,
+                  "left": {
+                    "feature": "n_sequences",
+                    "threshold": 350.00001525878906,
+                    "left": {
+                      "feature": "length_std",
+                      "threshold": 21.798745155334473,
+                      "left": {
+                        "feature": "similarity_mean",
+                        "threshold": 0.44961284101009363,
+                        "left": {
+                          "feature": "length_median",
+                          "threshold": 259.00001525878906,
+                          "left": {
+                            "prediction": "minipoa",
+                            "class_counts": {
+                              "minipoa": 120,
+                              "mafft_auto": 4,
+                              "fmalign2_mafft": 3,
+                              "halign5": 26
+                            },
+                            "leaf_id": 174
+                          },
+                          "right": {
+                            "prediction": "halign5",
+                            "class_counts": {
+                              "minipoa": 39,
+                              "mafft_auto": 2,
+                              "fmalign2_mafft": 4,
+                              "halign5": 33
+                            },
+                            "leaf_id": 175
+                          }
+                        },
+                        "right": {
+                          "feature": "kmer_distinct",
+                          "threshold": 902.0000305175781,
+                          "left": {
+                            "prediction": "minipoa",
+                            "class_counts": {
+                              "minipoa": 397,
+                              "mafft_auto": 1,
+                              "fmalign2_mafft": 1,
+                              "halign5": 25
+                            },
+                            "leaf_id": 177
+                          },
+                          "right": {
+                            "prediction": "halign5",
+                            "class_counts": {
+                              "minipoa": 541,
+                              "mafft_auto": 1,
+                              "fmalign2_mafft": 2,
+                              "halign5": 126
+                            },
+                            "leaf_id": 178
+                          }
+                        }
+                      },
+                      "right": {
+                        "prediction": "fmalign2_mafft",
+                        "class_counts": {
+                          "minipoa": 14,
+                          "mafft_auto": 3,
+                          "fmalign2_mafft": 23,
+                          "halign5": 25
+                        },
+                        "leaf_id": 179
+                      }
+                    },
+                    "right": {
+                      "feature": "n_sequences",
+                      "threshold": 3000.0001220703125,
+                      "left": {
+                        "prediction": "mafft_auto",
+                        "class_counts": {
+                          "minipoa": 60,
+                          "mafft_auto": 187,
+                          "fmalign2_mafft": 1,
+                          "halign5": 13
+                        },
+                        "leaf_id": 181
+                      },
+                      "right": {
+                        "prediction": "halign5",
+                        "class_counts": {
+                          "minipoa": 5,
+                          "mafft_auto": 8,
+                          "fmalign2_mafft": 0,
+                          "halign5": 72
+                        },
+                        "leaf_id": 182
+                      }
+                    }
+                  },
+                  "right": {
+                    "feature": "n_sequences",
+                    "threshold": 350.00001525878906,
+                    "left": {
+                      "feature": "length_std",
+                      "threshold": 21.798745155334473,
+                      "left": {
+                        "feature": "similarity_mean",
+                        "threshold": 0.44961284101009363,
+                        "left": {
+                          "prediction": "halign5",
+                          "class_counts": {
+                            "minipoa": 39,
+                            "mafft_auto": 2,
+                            "fmalign2_mafft": 4,
+                            "halign5": 33
+                          },
+                          "leaf_id": 186
+                        },
+                        "right": {
+                          "feature": "kmer_distinct",
+                          "threshold": 902.0000305175781,
+                          "left": {
+                            "prediction": "minipoa",
+                            "class_counts": {
+                              "minipoa": 397,
+                              "mafft_auto": 1,
+                              "fmalign2_mafft": 1,
+                              "halign5": 25
+                            },
+                            "leaf_id": 188
+                          },
+                          "right": {
+                            "prediction": "halign5",
+                            "class_counts": {
+                              "minipoa": 541,
+                              "mafft_auto": 1,
+                              "fmalign2_mafft": 2,
+                              "halign5": 126
+                            },
+                            "leaf_id": 189
+                          }
+                        }
+                      },
+                      "right": {
+                        "prediction": "fmalign2_mafft",
+                        "class_counts": {
+                          "minipoa": 14,
+                          "mafft_auto": 3,
+                          "fmalign2_mafft": 23,
+                          "halign5": 25
+                        },
+                        "leaf_id": 190
+                      }
+                    },
+                    "right": {
+                      "feature": "n_sequences",
+                      "threshold": 3000.0001220703125,
+                      "left": {
+                        "prediction": "mafft_auto",
+                        "class_counts": {
+                          "minipoa": 60,
+                          "mafft_auto": 187,
+                          "fmalign2_mafft": 1,
+                          "halign5": 13
+                        },
+                        "leaf_id": 192
+                      },
+                      "right": {
+                        "prediction": "halign5",
+                        "class_counts": {
+                          "minipoa": 5,
+                          "mafft_auto": 8,
+                          "fmalign2_mafft": 0,
+                          "halign5": 72
+                        },
+                        "leaf_id": 193
+                      }
+                    }
+                  }
+                },
+                "right": {
+                  "feature": "n_sequences",
+                  "threshold": 150.00000762939453,
+                  "left": {
+                    "prediction": "fmalign2_mafft",
+                    "leaf_id": 195,
+                    "class_counts": {
+                      "minipoa": 8,
+                      "mafft_auto": 0,
+                      "fmalign2_mafft": 5,
+                      "halign5": 8
+                    }
+                  },
+                  "right": {
+                    "feature": "n_sequences",
+                    "threshold": 350.00001525878906,
+                    "left": {
+                      "feature": "length_std",
+                      "threshold": 21.798745155334473,
+                      "left": {
+                        "feature": "similarity_mean",
+                        "threshold": 0.44961284101009363,
+                        "left": {
+                          "feature": "length_median",
+                          "threshold": 259.00001525878906,
+                          "left": {
+                            "prediction": "minipoa",
+                            "class_counts": {
+                              "minipoa": 120,
+                              "mafft_auto": 4,
+                              "fmalign2_mafft": 3,
+                              "halign5": 26
+                            },
+                            "leaf_id": 200
+                          },
+                          "right": {
+                            "prediction": "halign5",
+                            "class_counts": {
+                              "minipoa": 39,
+                              "mafft_auto": 2,
+                              "fmalign2_mafft": 4,
+                              "halign5": 33
+                            },
+                            "leaf_id": 201
+                          }
+                        },
+                        "right": {
+                          "feature": "kmer_distinct",
+                          "threshold": 902.0000305175781,
+                          "left": {
+                            "prediction": "minipoa",
+                            "class_counts": {
+                              "minipoa": 397,
+                              "mafft_auto": 1,
+                              "fmalign2_mafft": 1,
+                              "halign5": 25
+                            },
+                            "leaf_id": 203
+                          },
+                          "right": {
+                            "prediction": "halign5",
+                            "class_counts": {
+                              "minipoa": 541,
+                              "mafft_auto": 1,
+                              "fmalign2_mafft": 2,
+                              "halign5": 126
+                            },
+                            "leaf_id": 204
+                          }
+                        }
+                      },
+                      "right": {
+                        "prediction": "fmalign2_mafft",
+                        "class_counts": {
+                          "minipoa": 14,
+                          "mafft_auto": 3,
+                          "fmalign2_mafft": 23,
+                          "halign5": 25
+                        },
+                        "leaf_id": 205
+                      }
+                    },
+                    "right": {
+                      "feature": "n_sequences",
+                      "threshold": 3000.0001220703125,
+                      "left": {
+                        "prediction": "mafft_auto",
+                        "class_counts": {
+                          "minipoa": 145,
+                          "mafft_auto": 255,
+                          "fmalign2_mafft": 1,
+                          "halign5": 23
+                        },
+                        "leaf_id": 207
+                      },
+                      "right": {
+                        "prediction": "halign5",
+                        "class_counts": {
+                          "minipoa": 5,
+                          "mafft_auto": 8,
+                          "fmalign2_mafft": 0,
+                          "halign5": 72
+                        },
+                        "leaf_id": 208
+                      }
+                    }
+                  }
+                }
+              },
+              "right": {
+                "feature": "length_median",
+                "threshold": 1048.5000610351562,
+                "left": {
+                  "feature": "n_sequences",
+                  "threshold": 350.00001525878906,
+                  "left": {
+                    "feature": "length_std",
+                    "threshold": 21.798745155334473,
+                    "left": {
+                      "feature": "kmer_distinct",
+                      "threshold": 902.0000305175781,
+                      "left": {
+                        "prediction": "minipoa",
+                        "class_counts": {
+                          "minipoa": 397,
+                          "mafft_auto": 1,
+                          "fmalign2_mafft": 1,
+                          "halign5": 25
+                        },
+                        "leaf_id": 213
+                      },
+                      "right": {
+                        "prediction": "halign5",
+                        "class_counts": {
+                          "minipoa": 541,
+                          "mafft_auto": 1,
+                          "fmalign2_mafft": 2,
+                          "halign5": 126
+                        },
+                        "leaf_id": 214
+                      }
+                    },
+                    "right": {
+                      "prediction": "minipoa",
+                      "class_counts": {
+                        "minipoa": 93,
+                        "mafft_auto": 4,
+                        "fmalign2_mafft": 4,
+                        "halign5": 16
+                      },
+                      "leaf_id": 215
+                    }
+                  },
+                  "right": {
+                    "feature": "n_sequences",
+                    "threshold": 3000.0001220703125,
+                    "left": {
+                      "prediction": "mafft_auto",
+                      "class_counts": {
+                        "minipoa": 28,
+                        "mafft_auto": 23,
+                        "fmalign2_mafft": 1,
+                        "halign5": 11
+                      },
+                      "leaf_id": 217
+                    },
+                    "right": {
+                      "prediction": "halign5",
+                      "class_counts": {
+                        "minipoa": 5,
+                        "mafft_auto": 8,
+                        "fmalign2_mafft": 0,
+                        "halign5": 72
+                      },
+                      "leaf_id": 218
+                    }
+                  }
+                },
+                "right": {
+                  "prediction": "mafft_auto",
+                  "leaf_id": 219,
+                  "class_counts": {
+                    "minipoa": 8,
+                    "mafft_auto": 6,
+                    "fmalign2_mafft": 2,
+                    "halign5": 4
+                  }
+                }
+              }
+            },
+            "right": {
+              "prediction": "mafft_auto",
+              "class_counts": {
+                "minipoa": 8,
+                "mafft_auto": 15,
+                "fmalign2_mafft": 12,
+                "halign5": 6
+              },
+              "leaf_id": 220
+            }
+          }
+        }
+      },
+      "right": {
+        "feature": "n_sequences",
+        "threshold": 350.00001525878906,
+        "left": {
+          "feature": "similarity_mean",
+          "threshold": 0.5779639184474944,
+          "left": {
+            "prediction": "fmalign2_mafft",
+            "class_counts": {
+              "minipoa": 14,
+              "mafft_auto": 3,
+              "fmalign2_mafft": 23,
+              "halign5": 25
+            },
+            "leaf_id": 223
+          },
+          "right": {
+            "prediction": "mafft_auto",
+            "class_counts": {
+              "minipoa": 31,
+              "mafft_auto": 14,
+              "fmalign2_mafft": 9,
+              "halign5": 9
+            },
+            "leaf_id": 224
+          }
+        },
+        "right": {
+          "feature": "n_sequences",
+          "threshold": 3000.0001220703125,
+          "left": {
+            "prediction": "mafft_auto",
+            "class_counts": {
+              "minipoa": 145,
+              "mafft_auto": 255,
+              "fmalign2_mafft": 1,
+              "halign5": 23
+            },
+            "leaf_id": 226
+          },
+          "right": {
+            "prediction": "halign5",
+            "class_counts": {
+              "minipoa": 5,
+              "mafft_auto": 8,
+              "fmalign2_mafft": 0,
+              "halign5": 72
+            },
+            "leaf_id": 227
+          }
+        }
+      }
+    },
+    "right": {
+      "prediction": "halign5",
+      "class_counts": {},
+      "policy_rule": "n_sequences_gte_10000",
+      "leaf_id": 228
+    }
+  },
+  "routing_policy": {
+    "kind": "n_sequences_gte",
+    "threshold": 10000,
+    "method": "halign5",
+    "source": "user_approved"
+  }
+}

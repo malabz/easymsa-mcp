@@ -150,7 +150,8 @@ def test_rejection_preserves_retry_option(tmp_path, fasta, cloud):
     assert not (tmp_path / "easymsa_job.json").exists()
 
 
-def test_complete_job_contract(tmp_path, cloud, fasta, monkeypatch):
+@pytest.mark.parametrize("method", ["halign", "halign4", "halign5"])
+def test_complete_job_contract(tmp_path, cloud, fasta, monkeypatch, method):
     monkeypatch.setenv("EASYMSA_API_BASE_URL", "https://api.example.org/")
     monkeypatch.setenv("EASYMSA_FRONTEND_BASE_URL", "https://frontend.example.org/")
     input_path = fasta("ACGT" * 5000, "AAGC" * 5000)
@@ -210,7 +211,7 @@ def test_complete_job_contract(tmp_path, cloud, fasta, monkeypatch):
     result = run_msa(
         input_path,
         str(directory),
-        method="halign",
+        method=method,
         job_name="run 1",
         threads=2,
         preprocess_mode="filter",
@@ -231,7 +232,17 @@ def test_complete_job_contract(tmp_path, cloud, fasta, monkeypatch):
     assert gzip.decompress(Path(result["compressed_path"]).read_bytes()) == ALIGNED
     report = json.loads(Path(result["report_path"]).read_text(encoding="utf-8"))
     assert report["method"] == "halign3" and report["summary"]["sequenceCount"] == 2
+    assert report["provenance"]["requested_method"] == method
+    assert "promotion_notice" not in result
     assert TOKEN not in Path(result["reproduce_path"]).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("method", ["halign4", "halign5"])
+def test_cloud_halign_aliases_reject_proteins_before_submission(tmp_path, fasta, method):
+    result = run_msa(fasta("MFE", "MFK"), str(tmp_path), method=method)
+    assert result["status"] == "error"
+    assert "only supports nucleotide" in result["message"]
+    assert not (tmp_path / "easymsa_job.json").exists()
 
 
 @pytest.mark.parametrize("stage", ["initial", "refined", "final"])

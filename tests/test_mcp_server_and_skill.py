@@ -1,8 +1,13 @@
+import base64
+import hashlib
 import json
 import os
 import re
+import runpy
+import shutil
 import subprocess
 import sys
+import zlib
 from pathlib import Path
 
 import anyio
@@ -12,7 +17,7 @@ import yaml
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from easymsa_mcp import __version__, cli, server
+from easymsa_mcp import __version__, cli, qc_router, server
 from easymsa_mcp.config import configure_backend_preference
 from easymsa_mcp.fasta_stream import read_fasta
 
@@ -44,6 +49,7 @@ async def test_registered_schemas():
             assert inputs["properties"]["strip_gaps"]["default"] is False
         if tool.name == "run_msa":
             assert "algorithm_params" in inputs["properties"]
+            assert {"halign4", "halign5"} <= set(inputs["properties"]["method"]["enum"])
             assert not {"gpu", "gpu_device"} & inputs["properties"].keys()
         if tool.name in {"run_msa", "refine_alignment"}:
             assert inputs["properties"]["backend"]["enum"] == ["auto", "easymsa_cloud", "local"]
@@ -251,6 +257,8 @@ def test_portable_no_site_packages_and_shared_preference(fasta):
 
     demo = run("--demo")
     assert demo["n"] == 12 and demo["alphabet"] == "dna" and not demo["is_aligned_length_uniform"]
+    assert demo["selector_decision"]["selection_route"] == "out_of_domain_fallback"
+    assert demo["recommended_method"] == "minipoa"
     strands = run(
         "--input", fasta("ACGTTACGTGCCATGACTCCTTAGTCTGATT", "AATCAGACTAAGGAGTCATGGCACGTAACGT")
     )
@@ -261,6 +269,32 @@ def test_portable_no_site_packages_and_shared_preference(fasta):
     configure_backend_preference("easymsa_cloud")
     assert run("--show-preference")["default_backend"] == "easymsa_cloud"
     subprocess.run([sys.executable, "tools/sync_skill.py", "--check"], cwd=ROOT, check=True)
+
+
+def test_portable_embedded_tree_without_assets(tmp_path, fasta):
+    raw = (ROOT / "src/easymsa_mcp/assets/decision_tree.json").read_bytes()
+    assert (
+        hashlib.sha256(raw).hexdigest()
+        == "4ca3abb7d3e7146fc5ca8acc2a57f56ca577dc0fbc5ac6dba18a9136f9d5d5aa"
+    )
+    assert json.loads(raw)["max_depth"] == 12 and raw.count(b'"leaf_id"') == 115
+    copied = tmp_path / "standalone" / SCRIPT.name
+    copied.parent.mkdir()
+    shutil.copyfile(SCRIPT, copied)
+    portable = runpy.run_path(str(copied))
+    for encoded in (qc_router._DECISION_TREE_Z85, portable["_DECISION_TREE_Z85"]):
+        assert zlib.decompress(base64.b85decode(encoded)) == raw
+    assert portable["_decision_tree"]() == qc_router._decision_tree() == json.loads(raw)
+    source = fasta(*("ACGU" * 40 + "C" * i for i in range(20)))
+    output = subprocess.check_output(
+        [sys.executable, "-I", "-S", str(copied), "--input", source, "--json"],
+        cwd=copied.parent,
+        timeout=20,
+    )
+    result = json.loads(output)
+    assert result["selector_decision"]["selection_route"] == "decision_tree"
+    assert result == qc_router.inspect_fasta(source)
+    assert list(copied.parent.iterdir()) == [copied]
 
 
 def test_installed_cli_demo():
@@ -276,7 +310,7 @@ def test_installed_cli_demo():
 
 def test_skill_frontmatter_and_links():
     skill = (SKILL / "SKILL.md").read_text(encoding="utf-8")
-    assert 140 < len(skill.splitlines()) < 200
+    assert 155 < len(skill.splitlines()) < 190
     assert all(name in skill for name in EXPECTED)
     _, header, body = skill.split("---", 2)
     info = yaml.safe_load(header)
@@ -308,6 +342,8 @@ def test_manifests(manifest):
     if "mcpServers" in data:
         assert data["mcpServers"]["easymsa"]["command"] == "uvx"
     if manifest != "mcp_config.json":
-        assert data["name"] and data["version"] == __version__ == "0.1.1"
+        assert data["name"] and data["version"] == __version__ == "0.1.2"
     if manifest == "server.json":
         assert all(package["version"] == __version__ for package in data["packages"])
+    if manifest == ".claude-plugin/plugin.json":
+        assert {"supermuscle", "minipoa", "fmalign2", "realign-n"} <= set(data["keywords"])

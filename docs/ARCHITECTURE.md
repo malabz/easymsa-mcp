@@ -71,15 +71,24 @@ successful write, preserving the compression suffix.
 
 [qc_router.py](../src/easymsa_mcp/qc_router.py) uses temporary SQLite indexes
 for duplicate IDs and exact length quartiles. The alphabet detector recognizes
-IUPAC symbols and a `.faa` protein hint. Inspection estimates similarity from
+IUPAC symbols and a `.faa` protein hint. The strand check estimates similarity from
 distinct unambiguous 7-mers, normalizing U to T for nucleotide comparisons.
 Each nucleotide word occupies one bit in a 16,384-bit integer. NumPy builds
 the indices with vectorized shifts. The portable implementation rolls a 14-bit
 index across each unambiguous run. Both compare forward and reverse sets
 with integer intersections and population counts.
-Inspection samples up to 200 pairs by default. Long rows contribute their first and
-last 16,384 ungapped symbols. The [selection guide](../skills/multiple-sequence-alignment/references/algorithm-selection.md)
-explains sampling and method recommendations.
+The strand check samples up to 200 pairs by default. Long rows contribute their
+first and last 16,384 ungapped symbols.
+
+The nucleotide selector `easymsa-halign5-n10000-20261111` uses a separate
+5-mer calculation. The same streaming pass tracks raw widths and effective
+ungapped lengths in SQLite, updates sample variances for length and GC fraction,
+and retains a seeded reservoir of up to 2,000 full-sequence 5-mer masks.
+At most 2,000 distinct unordered pairs contribute to the Jaccard statistics.
+The size rule and domain guard precede traversal of `assets/decision_tree.json`.
+`tools/sync_skill.py` generates a compressed copy for the package and standalone
+inspector. See the [selection guide](../skills/multiple-sequence-alignment/references/algorithm-selection.md)
+for the feature definitions, thresholds and fallback order.
 
 [fasta_prepare.py](../src/easymsa_mcp/fasta_prepare.py) makes two passes.
 The first identifies the alphabet, checks requested strand IDs and reserves
@@ -106,12 +115,22 @@ description after each ID.
 ## Local alignment
 
 [discovery.py](../src/easymsa_mcp/discovery.py) checks executable overrides
-and PATH. [local_runner.py](../src/easymsa_mcp/local_runner.py) selects an
-available compatible method and launches an argument list with `shell=False`
+and PATH. Inspection and execution share the local priority order. Protein
+inspection always recommends SuperMUSCLE. Local selection tries compatible
+in-house aligners before legacy engines, with first priority for an explicit
+CART `mafft_auto` prediction. A switch to a legacy engine or from a nucleotide
+specialist to SuperMUSCLE produces `promotion_notice` outside the Methods summary.
+
+[local_runner.py](../src/easymsa_mcp/local_runner.py) launches an argument list with `shell=False`
 in a temporary directory under the job directory. It substitutes unique
 internal IDs and stores original headers and ungapped residue digests in SQLite.
-The runner verifies every output record and the common alignment width before
-restoring headers and publishing the FASTA.
+Nucleotide input uses T internally. The runner restores RNA U after verification.
+For HAlign and minipoa it also keeps the original ungapped sequence for each ID.
+An output N may replace only a matching input position from `RYSWKMBDHV`.
+The runner restores that symbol and checks the digest again. It verifies every
+output record and the common alignment width before publishing the FASTA.
+HAlign-5 receives `--no-reference-output`. The aligner directory and MAFFT
+directory precede inherited PATH entries so ReAlign-N can find `global_realignment`.
 
 [models.py](../src/easymsa_mcp/models.py) validates `algorithm_params` after
 method selection. A positive integer `thread` is valid for all local alignment
@@ -123,8 +142,8 @@ requires `audit` and `normal`.
 | --- | --- |
 | [SuperMUSCLE](https://github.com/pinglu-zhang/SuperMUSCLE) (`supermuscle` or `muscle5`) | `mode` accepts `auto`, `align` or `super5`. Auto uses `-align` through 500 rows and `-super5` above 500. Super5 adds `-amino` for proteins or `-nt` for nucleotides. |
 | `muscle` | Same modes, with a 1,000-row automatic cutoff and MUSCLE 5 argument syntax |
-| `mafft` | Omitted mode selects local pairs below 200 rows and `--auto` otherwise. Explicit modes are `auto`, `fast`, `localpair` and `globalpair`. Pair modes default to 1,000 iterations. Fast uses `--retree 2` and defaults to zero iterations. An explicit `maxiterate` (0–1,000) with omitted mode at 200 or more rows selects `--retree 2`. Boolean `reorder` enables `--reorder`. |
-| `clustalo`, `halign3`, `fmalign2_mafft`, `minipoa` | Only `thread` is accepted. `halign` aliases `halign3`. |
+| `mafft` | The CART `mafft_auto` plan defaults to `--auto`. Other MAFFT runs default to local pairs below 200 rows and `--auto` otherwise. Explicit modes are `auto`, `fast`, `localpair` and `globalpair`. Pair modes default to 1,000 iterations. Fast uses `--retree 2` and defaults to zero iterations. An explicit `maxiterate` (0–1,000) with omitted mode at 200 or more rows selects `--retree 2`. Boolean `reorder` enables `--reorder`. |
+| `clustalo`, `halign3`, `fmalign2_mafft`, `minipoa` | Only `thread` is accepted. `halign`, `halign4` and `halign5` alias `halign3`. |
 
 Local SuperMUSCLE accepts a boolean `gpu` and a nonnegative integer
 `gpu_device`. CLI `--gpu` and `--gpu-device 1` map to `-gpu` and

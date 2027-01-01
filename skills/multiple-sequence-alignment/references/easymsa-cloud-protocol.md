@@ -27,7 +27,7 @@ Send the following fields for `/api/jobs`. The client provides defaults and JSON
 | `input_file` | Plain or gzip nucleotide/protein FASTA |
 | `preprocess_mode` | `audit` by default, or `filter` when intentional nucleotide removals are acceptable (protein `muscle5` accepts `audit` only) |
 | `preprocess_strictness` | `strict`, `normal` (default), `lenient` (nucleotide only) |
-| `algorithm` | `auto` (default nucleotide), `muscle5` (SuperMUSCLE protein; client maps `supermuscle` to `muscle5`), `halign3`, `fmalign2_mafft`, `minipoa` or `mafft`. The client maps `halign` to `halign3` |
+| `algorithm` | `auto` (default nucleotide), `muscle5` (SuperMUSCLE protein), `halign3`, `fmalign2_mafft`, `minipoa` or `mafft`. The client maps `supermuscle` to `muscle5` and `halign`, `halign4` or `halign5` to `halign3` |
 | `algorithm_params` | JSON object encoded as a string. `thread` sets CPU threads; `muscle5` supports `mode` in `{"auto","align","super5"}`; `mafft` supports `mode`, `maxiterate`, `reorder` |
 | `realign_enabled` | Lowercase `true` or `false` (nucleotide only; disallowed with `muscle5`) |
 | `realign_pattern` | `1` for `local_then_global`, `2` for `global_then_local` |

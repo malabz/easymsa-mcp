@@ -9,7 +9,7 @@ Inspect, prepare, align, refine and audit homologous FASTA files through eight M
 | Backend | What happens to the data | When to use it |
 | --- | --- | --- |
 | `easymsa_cloud` | Uploads nucleotide or protein FASTA to [EasyMSA](https://easymsa.cn/) (`https://api.easymsa.cn`). Returns an interactive viewer link and downloads results | Public or approved DNA/RNA cohorts (HAlign, FMAlign2, minipoa, MAFFT, ReAlign-N) and protein cohorts ([SuperMUSCLE](https://github.com/pinglu-zhang/SuperMUSCLE)) without local installation |
-| `local` | Invokes an installed executable on the server machine without uploading sequences | Confidential data, offline analysis, or specialist local tools (SuperMUSCLE, MAFFT, MUSCLE 5, Clustal Omega) |
+| `local` | Invokes an installed executable on the server machine without uploading sequences | Confidential data or offline analysis with SuperMUSCLE, HAlign-5/4, FMAlign2, minipoa and ReAlign-N |
 
 ## Quick start
 
@@ -28,7 +28,9 @@ To try unreleased changes from `main`, run directly from GitHub.
 uvx --from git+https://github.com/malabz/easymsa-mcp easymsa-mcp inspect --demo --json
 ```
 
-The demo contains 12 synthetic DNA records ranging from 317 to 325 bases. Inspection runs locally without an aligner or a network request. For a standalone check, download [fasta_qc.py](https://github.com/malabz/easymsa-mcp/blob/main/skills/multiple-sequence-alignment/scripts/fasta_qc.py) and run `python -I -S fasta_qc.py --demo --json`. The script includes the demo.
+The demo contains 12 synthetic DNA records ranging from 317 to 325 bases. Inspection runs locally without an aligner or a network request. For a standalone check, download [fasta_qc.py](https://github.com/malabz/easymsa-mcp/blob/main/skills/multiple-sequence-alignment/scripts/fasta_qc.py) and run `python -I -S fasta_qc.py --demo --json`. The script embeds both the demo and the model.
+
+`inspect`, `inspect_fasta` and `fasta_qc.py` run EasyMSA's trained 12-level CART selector (`easymsa-halign5-n10000-20261111`) for DNA/RNA. Look at `selector_decision` for the measured features and route. The demo falls below the 20-row training minimum and selects minipoa. At 10,000 nonempty records, HAlign-5 takes priority regardless of length. Protein inspection always recommends **SuperMUSCLE**.
 
 For an MCP server, omit `inspect --demo --json`. After a pip installation, you can also configure the absolute path to the installed `easymsa-mcp` executable.
 
@@ -123,6 +125,22 @@ For nucleotides, pass confirmed original IDs or set `reverse_complement_ids="aut
 
 Preparation protects both the FASTA and its provenance map by default. Use `--overwrite` (MCP `overwrite=True`) for intentional replacement. After a successful overwrite, preparation removes the previous default map if no map is needed or you selected a different `--id-map-path`. Check `warnings` if fewer than two records remain.
 
+### Installing local EasyMSA (`malab`) aligners
+
+Install the engines you need in the environment that runs the CLI or MCP server.
+
+| Platform | Engine | Command |
+| --- | --- | --- |
+| Linux, macOS, Windows | SuperMUSCLE | `conda install -c malab -c conda-forge supermuscle` |
+| Linux / WSL2 | HAlign-5 (or substitute `halign4`) | `conda install -c malab -c conda-forge -c bioconda halign5` |
+| Linux / WSL2 | FMAlign2 | `conda install -c malab -c conda-forge -c bioconda fmalign2` |
+| Linux / WSL2 | minipoa | `conda install -c malab -c conda-forge minipoa` |
+| Linux / WSL2 | ReAlign-N | `conda install -c malab -c conda-forge -c bioconda realign_n` |
+
+The nucleotide specialists currently have Linux-only Conda packages. Windows users can run the wrapper and aligners together inside WSL2. For approved uploads, `easymsa_cloud` runs them without local installation.
+
+Compare `recommended_method` with `resolved_local_method` to see what local `auto` will run. It tries compatible in-house aligners before MAFFT, MUSCLE 5 and Clustal Omega. The exception is a `mafft_auto` tree prediction, which runs installed MAFFT with `--auto` first. ReAlign-N handles refinement only. When a legacy aligner replaces the recommendation, the CLI and `report.md` show the installation advice from `promotion_notice`. A local run never uploads data automatically.
+
 ### Local algorithm options
 
 With a GPU-capable SuperMUSCLE installation and a configured backend, select a local NVIDIA device or override the automatic alignment strategy.
@@ -174,7 +192,7 @@ Read [the architecture](https://github.com/malabz/easymsa-mcp/blob/main/docs/ARC
 | `EASYMSA_MAFFT_BIN`, `EASYMSA_MUSCLE_BIN`, `EASYMSA_CLUSTALO_BIN` | Absolute executable overrides for MAFFT, MUSCLE 5 and Clustal Omega |
 | `EASYMSA_HALIGN_BIN`, `EASYMSA_FMALIGN2_BIN`, `EASYMSA_MINIPOA_BIN`, `EASYMSA_REALIGN_N_BIN` | Nucleotide aligners and ReAlign-N. An HAlign 3 JAR requires Java |
 
-Install local programs independently, for example `conda install -c malab -c conda-forge supermuscle` or `conda install -c bioconda mafft muscle clustalo`. Use executable paths without shell flags. ReAlign-N needs MAFFT. A legacy FMAlign2 bundle needs its adjacent `ext` directory.
+Use executable paths without shell flags. The `halign`, `halign4` and `halign5` aliases map to `halign3`. Discovery prefers `halign5`, then `halign4`, then `halign`. Set `EASYMSA_HALIGN_BIN` to select a specific build. Keep `global_realignment` beside `realign_n` and make MAFFT available for refinement. Legacy FMAlign2 bundles need their adjacent `ext` directory. Optional compatibility tools are available via `conda install -c bioconda mafft muscle clustalo`.
 
 ## Development and citation
 
@@ -189,6 +207,6 @@ MCP 1.x provides compatibility on Python 3.10. The server also supports the MCP 
 
 EasyMSA ships as a pure-Python `py3-none-any` wheel. On mainstream 64-bit Linux, macOS and Windows installations with Python 3.10–3.14 (3.11+ on Windows ARM64), pip and uv request NumPy automatically for its prebuilt wheels. NumPy accelerates strand checks and processes aligned FASTA in bounded `uint8` chunks. Other platforms and Python 3.15+ skip the automatic dependency. The standard-library engine runs without a compiler when NumPy is unavailable or `EASYMSA_DISABLE_NUMPY=1` is set. The `easymsa-mcp[fast]` extra explicitly requests NumPy on any platform.
 
-HTTP tests use `httpx.MockTransport` and local tests launch Python fixture programs. Run `python tools/sync_skill.py` after editing shared QC or the demo, then `python tools/sync_skill.py --check` to verify the portable copy.
+HTTP tests use `httpx.MockTransport` and local tests launch Python fixture programs. Run `python tools/sync_skill.py` after editing shared QC, model data or the demo, then `python tools/sync_skill.py --check` to verify the embedded tree and portable copy.
 
-Cite **EasyMSA Team. EasyMSA MCP, version 0.1.1.** [Source repository](https://github.com/malabz/easymsa-mcp). Include the actual aligner, analysis parameters, version and [EasyMSA service](https://easymsa.cn/) when applicable. The wrapper and skill are [MIT licensed](https://github.com/malabz/easymsa-mcp/blob/main/LICENSE). External programs retain their own licenses.
+Cite **EasyMSA Team. EasyMSA MCP, version 0.1.2.** [Source repository](https://github.com/malabz/easymsa-mcp). Include the actual aligner, analysis parameters, version and [EasyMSA service](https://easymsa.cn/) when applicable. The wrapper and skill are [MIT licensed](https://github.com/malabz/easymsa-mcp/blob/main/LICENSE). External programs retain their own licenses.

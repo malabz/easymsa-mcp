@@ -21,10 +21,12 @@ import httpx
 
 from .bundle import JOB_FILE, alignment_dimensions, residue_digest, sha256, write_bundle
 from .config import Settings, atomic_path, write_json
+from .discovery import HALIGN_METHODS
 from .fasta_prepare import check_protein_stops
 from .fasta_stream import read_fasta, upload_stream
 from .models import PATTERNS, CloudSubmission, JobCredentials, Pattern, Stage
 from .output_paths import LOCAL_RESULTS, RUN_LOCK, SUBMIT_LOCK, _check_output, reserve_marker
+from .qc_router import NT
 
 # CLI calls can opt into polling updates without exposing callbacks to MCP clients.
 poll_progress: ContextVar[Callable[[str, float], None] | None] = ContextVar(
@@ -71,6 +73,7 @@ def validate_protein_cloud_input(input_path: str | Path) -> None:
 
 def validate_realign_input(input_path: str | Path, *, trial_limits: bool = True) -> None:
     """Validate a rectangular ReAlign-N alignment before opening a network request."""
+    allowed = set("ACGTU-") if trial_limits else NT | {"-"}
     ids = set()
     width = None
     alphabet = set()
@@ -82,8 +85,9 @@ def validate_realign_input(input_path: str | Path, *, trial_limits: bool = True)
         if not seq.strip("-"):
             raise ValueError("ReAlign-N rejects empty or all-gap rows.")
         alphabet.update(seq)
-        if alphabet - set("ACGTU-") or {"T", "U"} <= alphabet:
-            raise ValueError("ReAlign-N requires ACGTU- only, with no mixed T and U.")
+        if alphabet - allowed or {"T", "U"} <= alphabet:
+            symbols = "ACGTU-" if trial_limits else "IUPAC nucleotides and '-'"
+            raise ValueError(f"ReAlign-N requires {symbols} only, with no mixed T and U.")
         if width is None:
             width = len(seq)
         if width != len(seq):
@@ -370,7 +374,7 @@ class EasyMSAClient:
     ) -> dict:
         normalized_algo = (
             "halign3"
-            if algorithm == "halign"
+            if algorithm in HALIGN_METHODS
             else "muscle5"
             if algorithm == "supermuscle"
             else algorithm

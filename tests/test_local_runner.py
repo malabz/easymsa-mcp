@@ -1,12 +1,17 @@
 import hashlib
 import json
+import os
+import random
 import sys
 from pathlib import Path
 
 import pytest
 
+from easymsa_mcp import cli, discovery
+from easymsa_mcp.discovery import install_hint, local_priority_order, resolve_auto_method
 from easymsa_mcp.fasta_stream import read_fasta
-from easymsa_mcp.local_runner import build_command, run_local
+from easymsa_mcp.local_runner import build_command, run_local, select_method
+from easymsa_mcp.qc_router import inspect_fasta
 from easymsa_mcp.server import configure_backend_preference, refine_alignment, run_msa
 
 
@@ -32,6 +37,7 @@ def test_execution_and_bundle(tmp_path, binary, fasta, tool, method):
     path = fasta("ACGT", "ACT", name="sp ace & $input.fa")
     result = run_msa(path, str(tmp_path / "out"), method=method, threads=3)
     assert result["status"] == "completed", result
+    assert "promotion_notice" not in result
     assert result["backend"] == "local" and result["method"] == method
     assert result["command"][:2] == [sys.executable, str(exe)]
     assert result["stderr"] == "worker log"
@@ -77,7 +83,150 @@ def test_local_supermuscle_protein(tmp_path, fasta, binary):
     p = fasta("MKWVFE", "MKWVF", name="prot.faa")
     result = run_msa(p, str(tmp_path / "out"), method="auto", threads=4)
     assert result["status"] == "completed" and result["method"] == "supermuscle"
+    assert "promotion_notice" not in result
     assert "-align" in result["command"] and "-t" in result["command"] and "-o" in result["command"]
+
+
+@pytest.mark.parametrize(
+    "recommended,protein,priority",
+    [
+        ("mafft", True, ("supermuscle", "mafft", "muscle", "clustalo")),
+        (
+            "halign3",
+            False,
+            ("halign3", "minipoa", "fmalign2_mafft", "supermuscle", "mafft", "muscle", "clustalo"),
+        ),
+        (
+            "fmalign2_mafft",
+            False,
+            ("fmalign2_mafft", "halign3", "minipoa", "supermuscle", "mafft", "muscle", "clustalo"),
+        ),
+        (
+            "minipoa",
+            False,
+            ("minipoa", "supermuscle", "halign3", "fmalign2_mafft", "mafft", "muscle", "clustalo"),
+        ),
+        (
+            "mafft",
+            False,
+            ("mafft", "minipoa", "supermuscle", "halign3", "fmalign2_mafft", "muscle", "clustalo"),
+        ),
+    ],
+)
+def test_priority_order_and_missing_executables(recommended, protein, priority):
+    assert local_priority_order(recommended, protein) == priority
+    tools = dict.fromkeys(discovery.BINARIES, "executable")
+    for expected in priority:
+        assert resolve_auto_method(recommended, protein, tools) == expected
+        assert select_method("auto", recommended, protein, tools) == expected
+        tools.pop(discovery.TOOL_KEY.get(expected, expected))
+    assert resolve_auto_method(recommended, protein, tools) is None
+    with pytest.raises(ValueError, match="conda install -c malab|conda install -c bioconda"):
+        select_method("auto", recommended, protein, tools)
+    assert local_priority_order(None, False) == local_priority_order("minipoa", False)
+
+
+@pytest.mark.parametrize(
+    "method,key,package",
+    [
+        ("supermuscle", "supermuscle", "supermuscle"),
+        ("halign3", "halign", "-c bioconda halign5"),
+        ("halign4", "halign", "-c bioconda halign5"),
+        ("halign5", "halign", "-c bioconda halign5"),
+        ("fmalign2_mafft", "fmalign2", "-c bioconda fmalign2"),
+        ("minipoa", "minipoa", "minipoa"),
+        ("realign_n", "realign_n", "-c bioconda realign_n"),
+    ],
+)
+@pytest.mark.parametrize("platform", ["linux", "darwin", "win32"])
+def test_install_hint_platform_matrix(method, key, package, platform):
+    hint = install_hint(method, platform=platform)
+    assert f"'conda install -c malab -c conda-forge {package}'" in hint
+    assert f"EASYMSA_{key.upper()}_BIN" in hint
+    if key == "supermuscle":
+        assert "cross-platform" in hint and "https://github.com/pinglu-zhang/SuperMUSCLE" in hint
+    if key == "supermuscle" or platform == "linux":
+        assert "Linux only" not in hint and "easymsa_cloud" not in hint
+    else:
+        assert "Linux only" in hint and "WSL2/Linux" in hint
+        assert "backend='easymsa_cloud' (https://easymsa.cn)" in hint
+        assert ("conda install -c malab -c conda-forge supermuscle" in hint) == (key != "realign_n")
+
+
+@pytest.mark.parametrize(
+    "sequences,tool,recommended,display",
+    [
+        (("MFE", "MFK"), "mafft", "supermuscle", "SuperMUSCLE"),
+        (("MFE", "MFK"), "muscle", "supermuscle", "SuperMUSCLE"),
+        (("MFE", "MFK"), "clustalo", "supermuscle", "SuperMUSCLE"),
+        (("ACGU", "ACU"), "mafft", "minipoa", "minipoa"),
+    ],
+)
+def test_local_auto_legacy_notice(tmp_path, binary, fasta, sequences, tool, recommended, display):
+    binary(tool)
+    source = fasta(*sequences)
+    info = inspect_fasta(source)
+    assert info["resolved_local_method"] == tool
+    assert info["recommended_method"] == recommended
+    assert not info["inhouse_tool_available"] and not info["recommended_tool_available"]
+    result = run_msa(source, str(tmp_path / "job"))
+    assert result["method"] == tool and result["legacy_fallback_used"] is True
+    assert result["inhouse_recommended_method"] == recommended
+    notice = result["promotion_notice"]
+    assert f"legacy aligner '{tool}'" in notice and f"'{display}'" in notice
+    assert "conda install -c malab" in notice and info["recommended_install_hint"] in notice
+    saved = json.loads(Path(result["report_path"]).read_text(encoding="utf-8"))
+    assert saved["promotion_notice"] == notice and saved["legacy_fallback_used"] is True
+    overview, methods = (
+        Path(result["markdown_path"]).read_text(encoding="utf-8").split("## Methods summary")
+    )
+    assert f"- Recommendation — {notice}" in overview
+    assert "conda" not in methods and notice not in methods
+
+
+def test_human_cli_shows_recommendation(tmp_path, binary, fasta, capsys):
+    binary("mafft")
+    assert cli.main(["align", fasta("MFE", "MFK"), "-o", str(tmp_path / "job")]) == 0
+    output = capsys.readouterr().out
+    assert "Promotion notice" in output and "legacy aligner 'mafft'" in output
+    assert "conda install -c malab -c conda-forge supermuscle" in output
+
+
+@pytest.mark.parametrize("tool", ["supermuscle", "minipoa"])
+@pytest.mark.parametrize("size", [2, 10000])
+def test_inhouse_precedes_mafft_for_nucleotides(tmp_path, binary, fasta, size, tool):
+    binary("mafft")
+    binary(tool)
+    source = fasta(*(["ACGT"] * size))
+    result = run_msa(source, str(tmp_path / "job"))
+    assert result["method"] == tool
+    qc = json.loads(Path(result["report_path"]).read_text(encoding="utf-8"))["provenance"]["qc"]
+    assert qc["inhouse_tool_available"] and qc["resolved_local_method"] == tool
+    expected = "halign3" if size == 10000 else "minipoa"
+    assert qc["recommended_method"] == expected
+    assert qc["recommended_tool_available"] is (tool == expected)
+    if tool == "supermuscle":
+        assert result["legacy_fallback_used"] is False
+        assert result["inhouse_recommended_method"] == expected
+        assert "cross-platform SuperMUSCLE" in result["promotion_notice"]
+        assert install_hint(expected) in result["promotion_notice"]
+    else:
+        assert "promotion_notice" not in result
+
+
+def test_cart_mafft_auto_uses_auto_and_has_no_notice(tmp_path, binary, fasta):
+    binary("mafft")
+    binary("minipoa")
+    rng = random.Random(8)
+    source = fasta(*("".join(rng.choices("ACGT", k=rng.randint(180, 260))) for _ in range(20)))
+    info = inspect_fasta(source)
+    assert info["selector_decision"]["selected_plan"] == "mafft_auto"
+    result = run_msa(source, str(tmp_path / "job"))
+    assert result["method"] == "mafft" and "--auto" in result["command"]
+    assert "promotion_notice" not in result and "legacy_fallback_used" not in result
+    assert '"mode": "auto"' in Path(result["reproduce_path"]).read_text(encoding="utf-8")
+    override = run_msa(source, str(tmp_path / "override"), algorithm_params={"mode": "globalpair"})
+    assert "--globalpair" in override["command"]
 
 
 @pytest.mark.parametrize("method", ["supermuscle", "muscle5", "auto"])
@@ -236,6 +385,7 @@ def test_local_realign(tmp_path, fasta, binary):
         fasta("ACU-", "ACUU"), str(tmp_path), realign_pattern="global_then_local"
     )
     assert result["status"] == "completed" and result["command"][-2:] == ["-p", "2"]
+    assert "promotion_notice" not in result
     assert next(iter(read_fasta(result["alignment_path"]))).sequence == "ACU-"
     binary()
     combined = run_msa(
@@ -248,6 +398,164 @@ def test_local_realign(tmp_path, fasta, binary):
     assert combined["threads"] == 2 and "--retree" in combined["initial_command"]
     assert "--retree" not in combined["command"]
     assert Path(combined["initial_path"]).exists()
+
+
+@pytest.mark.parametrize(
+    "available", [("halign5", "halign4", "halign"), ("halign4", "halign"), ("halign",)]
+)
+def test_halign_discovery_and_method_aliases(tmp_path, monkeypatch, available):
+    monkeypatch.delenv("EASYMSA_HALIGN_BIN")
+    monkeypatch.setattr(
+        discovery.shutil, "which", lambda name: str(tmp_path / name) if name in available else None
+    )
+    tools = discovery.discover_tools()
+    assert tools == {"halign": str(tmp_path / available[0])}
+    for alias in ("halign", "halign3", "halign4", "halign5"):
+        assert local_priority_order(alias, False) == local_priority_order("halign3", False)
+        assert select_method(alias, "minipoa", False, tools) == "halign3"
+        with pytest.raises(ValueError, match="protein"):
+            select_method(alias, None, True, tools)
+
+
+@pytest.mark.parametrize(
+    "binary", ["halign5", "HAlign5.exe", "halign4", "halign", "halign.py", "halign5.jar"]
+)
+def test_halign_reference_flag_and_jar(binary):
+    exe = f"/opt/conda/bin/{binary}"
+    cmd, stdout = build_command(exe, "halign3", 5, 2, "local_then_global")
+    assert not stdout
+    if binary.endswith(".jar"):
+        assert cmd == ["java", "-jar", exe, "-t", "2", "-o", "result.fasta", "input.fasta"]
+    elif "halign5" in binary.lower() or "halign4" in binary.lower():
+        prefix = [sys.executable, exe] if binary.endswith(".py") else [exe]
+        extra = ["--no-reference-output"] if "halign5" in binary.lower() else []
+        assert cmd == [*prefix, *extra, "-i", "input.fasta", "-o", "result.fasta", "-t", "2"]
+    else:
+        prefix = [sys.executable, exe] if binary.endswith(".py") else [exe]
+        assert cmd == [*prefix, "-t", "2", "-o", "result.fasta", "input.fasta"]
+
+
+def test_discovery_skips_newer_glibc_elf_binary(tmp_path, monkeypatch):
+    from easymsa_mcp import discovery as disc
+
+    monkeypatch.delenv("EASYMSA_HALIGN_BIN")
+    h5 = tmp_path / "halign5"
+    h3 = tmp_path / "halign"
+    h5.write_bytes(b"\x7fELF\x02\x01\x01\x00GLIBC_2.38\x00GLIBC_2.17\x00")
+    h3.write_text("#!/bin/sh\necho ok\n", encoding="utf-8")
+    monkeypatch.setattr(disc, "_host_glibc", lambda: (2, 35))
+    monkeypatch.setattr(
+        disc.shutil,
+        "which",
+        lambda name: str(tmp_path / name) if (tmp_path / name).exists() else None,
+    )
+    assert disc.discover_tools() == {"halign": str(h3.absolute())}
+    monkeypatch.setattr(disc, "_host_glibc", lambda: (2, 39))
+    assert disc.discover_tools() == {"halign": str(h5.absolute())}
+
+
+@pytest.mark.parametrize("method", ["minipoa", "halign3", "halign4", "halign5"])
+@pytest.mark.parametrize("base", ["T", "U"])
+def test_restore_iupac_by_position_after_alignment(tmp_path, binary, fasta, method, base):
+    tool = "minipoa" if method == "minipoa" else "halign"
+    binary(
+        tool,
+        """
+import sys
+from pathlib import Path
+text = Path("input.fasta").read_text()
+assert "U" not in text and "T" in text
+lines = text.splitlines()
+for i in (1, 3):
+    seq = lines[i].translate(str.maketrans("RYSWKMBDHV", "N" * 10))
+    lines[i] = seq[:i] + "." + seq[i:6] + "-" + seq[6:]
+out = "\\n".join(lines[2:] + lines[:2]) + "\\n"
+if "-o" in sys.argv:
+    Path("result.fasta").write_text(out)
+else:
+    print(out)
+""",
+    )
+    a, b = f"AR{base}YSWKMBDHVN", f"VN{base}HSYRMKBDWA"
+    source = fasta(a.lower(), b[:4] + ".-" + b[4:])
+    result = run_msa(source, str(tmp_path / "job"), method=method)
+    assert result["status"] == "completed", result
+    assert result["method"] == ("minipoa" if method == "minipoa" else "halign3")
+    rows = list(read_fasta(result["alignment_path"]))
+    assert [r.id for r in rows] == ["row2", "row1"]
+    assert [r.sequence for r in rows] == [
+        b[:3] + "-" + b[3:6] + "-" + b[6:],
+        a[:1] + "-" + a[1:6] + "-" + a[6:],
+    ]
+
+
+@pytest.mark.parametrize("method,tool", [("minipoa", "minipoa"), ("halign3", "halign")])
+@pytest.mark.parametrize("mutated", ["TNGTN", "ANNTN", "ANGTA", "ANGT", "AYGTN", "ANGTNN"])
+def test_iupac_repair_rejects_other_changes(tmp_path, binary, fasta, method, tool, mutated):
+    binary(
+        tool,
+        f"""
+from pathlib import Path
+text = ">seq000000001\\n{mutated}\\n>seq000000002\\nACGTN\\n"
+print(text)
+Path("result.fasta").write_text(text)
+""",
+    )
+    source = Path(fasta("ARGUN", "ACGUN"))
+    with pytest.raises(ValueError, match=r"^Aligner changed IDs or ungapped residues\.$"):
+        run_local(source, tmp_path, method)
+    assert not (tmp_path / "aligned.fasta").exists()
+
+
+def test_fmalign2_normalizes_rna_but_keeps_strict_residue_checks(tmp_path, binary, fasta):
+    source = Path(fasta("AGRU", "ACNU"))
+    driver = """
+from pathlib import Path
+text = Path("input.fasta").read_text()
+assert "U" not in text and "AGRT" in text
+Path("result.fasta").write_text(text)
+"""
+    binary("fmalign2", driver)
+    result = run_local(source, tmp_path, "fmalign2_mafft")
+    assert list(read_fasta(result["alignment_path"])) == list(read_fasta(source))
+    binary("fmalign2", driver.replace("write_text(text)", "write_text(text.replace('R','N'))"))
+    with pytest.raises(ValueError, match="changed IDs or ungapped residues"):
+        run_local(source, tmp_path, "fmalign2_mafft")
+
+
+def test_supermuscle_protein_preserves_u_and_t(tmp_path, binary, fasta):
+    binary("supermuscle")
+    source = fasta("MEUT", "MKTU", name="protein.faa")
+    result = run_msa(source, str(tmp_path))
+    assert list(read_fasta(result["alignment_path"])) == list(read_fasta(source))
+
+
+def test_realign_n_finds_sibling_outside_path(tmp_path, monkeypatch, fasta, binary):
+    mafft = binary()
+    folder = tmp_path / "custom bin"
+    folder.mkdir()
+    assert str(folder) not in os.environ["PATH"].split(os.pathsep)
+    helper = folder / ("global_realignment.cmd" if os.name == "nt" else "global_realignment")
+    helper.write_text("@echo found\n" if os.name == "nt" else "#!/bin/sh\necho found\n")
+    helper.chmod(0o755)
+    driver = folder / "realign_n.py"
+    driver.write_text("""
+import os, shutil, subprocess
+from pathlib import Path
+helper = shutil.which("global_realignment")
+assert helper and Path(helper).parent == Path(__file__).parent
+assert subprocess.check_output([helper]).strip() == b"found"
+assert os.environ["PATH"].split(os.pathsep)[1] == str(Path(os.environ["EASYMSA_MAFFT_BIN"]).parent)
+text = Path("input.fasta").read_text()
+assert "U" not in text and "ACRT" in text
+Path("result.fasta").write_text(text)
+""")
+    monkeypatch.setenv("EASYMSA_REALIGN_N_BIN", str(driver))
+    source = Path(fasta("ACRU", "A-UU"))
+    result = run_local(source, tmp_path, "realign_n")
+    assert list(read_fasta(result["alignment_path"])) == list(read_fasta(source))
+    assert str(folder) not in os.environ["PATH"].split(os.pathsep)
+    assert mafft.is_file()
 
 
 @pytest.mark.parametrize(

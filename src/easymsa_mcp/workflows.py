@@ -16,10 +16,18 @@ from .alignment_stats import extract_subalignment, summarize_alignment
 from .bundle import provenance, write_bundle
 from .cloud_client import CloudError, EasyMSAClient, validate_realign_input
 from .config import Settings, configure_backend_preference
-from .discovery import discover_tools
+from .discovery import (
+    DISPLAY_NAMES,
+    HALIGN_METHODS,
+    INHOUSE_METHODS,
+    LEGACY_METHODS,
+    TOOL_KEY,
+    discover_tools,
+    install_hint,
+)
 from .fasta_prepare import check_protein_stops, prepare_fasta
 from .fasta_stream import read_fasta
-from .local_runner import install_hint, run_local, select_method
+from .local_runner import run_local, select_method
 from .models import (
     BackendChoice,
     FastaInspectionReport,
@@ -70,7 +78,7 @@ def preference_required(preference: dict) -> dict:
         "available_local_tools": sorted(discover_tools()),
         "options": {
             "easymsa_cloud": f"Run nucleotide (HAlign/FMAlign2/minipoa/MAFFT/ReAlign-N) and protein (SuperMUSCLE) alignments on {settings.frontend_base_url} (API: {settings.api_base_url}) with auto-compressed upload and billion-cell interactive browser viewer.",
-            "local": "Run alignments locally offline using installed CLI tools (supermuscle, mafft, muscle, clustalo, halign, fmalign2, minipoa, realign_n) without uploading sequences.",
+            "local": "Run offline with installed EasyMSA tools (SuperMUSCLE, HAlign-5/4, FMAlign2, minipoa, ReAlign-N) or legacy MAFFT, MUSCLE 5 and Clustal Omega, without uploading sequences.",
         },
         "action_required": "Ask the user ONCE which default backend they prefer ('easymsa_cloud' or 'local'), call configure_backend_preference(default_backend=...), and then re-run this tool. Future runs will use their saved choice automatically without asking again.",
     }
@@ -117,6 +125,31 @@ def _validate_input(report: FastaInspectionReport) -> None:
             "Input contains mixed alphabets or unsupported residue symbols. "
             "Run 'easymsa-mcp inspect <input> --json' to review invalid_count and warnings."
         )
+
+
+def _local_fallback_details(recommended: str | None, method: str) -> dict:
+    if recommended not in INHOUSE_METHODS:
+        return {}
+    key = TOOL_KEY.get(recommended, recommended)
+    display_name = DISPLAY_NAMES[key]
+    legacy = method in LEGACY_METHODS
+    if legacy:
+        notice = (
+            f"Local auto mode fell back to legacy aligner '{method}' because EasyMSA's "
+            f"recommended in-house aligner '{display_name}' was not found on PATH."
+        )
+    elif method == "supermuscle" and key != "supermuscle":
+        notice = (
+            "Aligned locally with EasyMSA's cross-platform SuperMUSCLE because "
+            f"'{display_name}' was not found locally."
+        )
+    else:
+        return {}
+    return {
+        "inhouse_recommended_method": recommended,
+        "legacy_fallback_used": legacy,
+        "promotion_notice": f"{notice} {install_hint(recommended)}",
+    }
 
 
 def _execute(
@@ -183,11 +216,11 @@ def _execute(
     requested_method = method
     fallback = False
     if protein and active == "easymsa_cloud":
-        if method in ("halign", "halign3", "fmalign2_mafft", "minipoa"):
+        if method in HALIGN_METHODS or method in ("fmalign2_mafft", "minipoa"):
             raise ValueError(
                 f"{method} only supports nucleotide sequences. Use method='supermuscle' or 'auto' for protein alignment."
             )
-        if method in ("mafft", "muscle", "clustalo"):
+        if method in LEGACY_METHODS:
             if allow_protein_local_fallback and method in discover_tools():
                 active = "local"
                 fallback = True
@@ -206,6 +239,13 @@ def _execute(
                 "Local alignment requires preprocess_mode='audit' and preprocess_strictness='normal'."
             )
         method = select_method(method, report.recommended_method, protein, discover_tools())
+        if (
+            requested_method == "auto"
+            and method == report.recommended_method == "mafft"
+            and not {"mode", "maxiterate"}.intersection(algorithm_params or {})
+        ):
+            # A mafft_auto leaf overrides the small-cohort MAFFT default. Record it for replay.
+            algorithm_params = {"mode": "auto", **(algorithm_params or {})}
         if algorithm_params:
             validate_algorithm_params(method, algorithm_params, local=True)
             if threads is None:
@@ -276,6 +316,8 @@ def _execute(
                 result["fallback_reason"] = (
                     "Protein input was routed to a local aligner. No upload was made."
                 )
+            if not refine and requested_method == "auto":
+                result.update(_local_fallback_details(report.recommended_method, method))
             result["summary"] = summarize_alignment(result["alignment_path"])
             return write_bundle(directory, metadata, result)
 

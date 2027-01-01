@@ -183,6 +183,8 @@ def write_bundle(directory: Path, metadata: dict, result: dict) -> dict:
         ]
     if result.get("realignment"):
         lines.append(f"- ReAlign-N — {result['realignment'].get('status')}")
+    if result.get("promotion_notice"):
+        lines.append(f"- Recommendation — {result['promotion_notice']}")
     lines += ["", "## Methods summary (no private credentials)", "", _methods(report)]
     paths = {
         "report_path": directory / "alignment_report.json",

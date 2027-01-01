@@ -1,6 +1,6 @@
 [project]
 name = "easymsa-mcp"
-version = "0.1.1"
+version = "0.1.2"
 description = "MCP server and Agent Skill for large-scale nucleotide and protein multiple sequence alignment powered by EasyMSA and local aligners."
 readme = "README.md"
 license = "MIT"
@@ -18,6 +18,10 @@ keywords = [
     "agent-skills",
     "easymsa",
     "halign",
+    "supermuscle",
+    "fmalign2",
+    "minipoa",
+    "realign-n",
     "mafft",
 ]
 classifiers = [
@@ -68,12 +72,12 @@ build-backend = "setuptools.build_meta"
 package-dir = { "" = "src" }
 
 [tool.setuptools.package-data]
-easymsa_mcp = ["assets/*.fasta"]
+easymsa_mcp = ["assets/*.fasta", "assets/*.json"]
 
 [tool.ruff]
 line-length = 100
 target-version = "py310"
-extend-exclude = ["tmp", "skills/multiple-sequence-alignment/scripts/fasta_qc.py"]
+extend-exclude = ["tmp"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

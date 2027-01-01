@@ -16,42 +16,37 @@ from pathlib import Path
 from .bundle import residue_digest
 from .cloud_client import validate_realign_input
 from .config import Settings, atomic_path
-from .discovery import PROTEIN_TOOLS, discover_tools
+from .discovery import (
+    HALIGN_METHODS,
+    TOOL_KEY,
+    discover_tools,
+    install_hint,
+    local_priority_order,
+    resolve_auto_method,
+)
 from .fasta_stream import Record, read_fasta, temporary_index, write_fasta
 from .models import PATTERNS, Pattern, validate_algorithm_params
 
-TOOL = {"halign3": "halign", "fmalign2_mafft": "fmalign2", "muscle5": "supermuscle"}
+_RESIDUE_ERROR = "Aligner changed IDs or ungapped residues."
 
 
-def install_hint(method: str) -> str:
-    key = TOOL.get(method, method)
-    if key == "supermuscle":
-        hint = (
-            "Install SuperMUSCLE with 'conda install -c malab -c conda-forge supermuscle' "
-            "(https://github.com/pinglu-zhang/SuperMUSCLE)"
-        )
-    elif key in ("mafft", "muscle", "clustalo"):
-        hint = f"Install {key} with 'conda install -c bioconda {key}'"
-    else:
-        hint = {
-            "halign": "Install HAlign on PATH (Java is required for the HAlign 3 JAR)",
-            "fmalign2": "Install FMAlign2 with its ext directory and MAFFT on PATH",
-            "realign_n": "Install ReAlign-N and MAFFT on PATH",
-        }.get(key, f"Install {key} on PATH")
-    return f"{hint} or set EASYMSA_{key.upper()}_BIN to its executable path."
+def _local_method(method: str) -> str:
+    if method in HALIGN_METHODS:
+        return "halign3"
+    return "supermuscle" if method == "muscle5" else method
 
 
-def select_method(method: str, recommended: str, protein: bool, tools: dict) -> str:
-    allowed = PROTEIN_TOOLS if protein else (*PROTEIN_TOOLS, "halign3", "fmalign2_mafft", "minipoa")
+def select_method(method: str, recommended: str | None, protein: bool, tools: dict) -> str:
+    allowed = local_priority_order(recommended, protein)
     if method == "auto":
-        method = next((m for m in (recommended, *allowed) if TOOL.get(m, m) in tools), recommended)
-    if method == "halign":
-        method = "halign3"
-    elif method == "muscle5":
-        method = "supermuscle"
+        resolved = resolve_auto_method(recommended, protein, tools)
+        if resolved is None:
+            raise ValueError(install_hint(allowed[0]))
+        return resolved
+    method = _local_method(method)
     if method not in allowed:
         raise ValueError("Local protein alignment requires supermuscle, mafft, muscle or clustalo.")
-    if TOOL.get(method, method) not in tools:
+    if TOOL_KEY.get(method, method) not in tools:
         raise ValueError(install_hint(method))
     return method
 
@@ -119,7 +114,13 @@ def build_command(
     elif method == "clustalo":
         args = ["-i", src, "-o", dest, "--outfmt=fasta", "--threads", t, "--force"]
     elif method == "halign3":
-        args = ["-t", t, "-o", dest, src] if suffix == ".jar" else ["-i", src, "-o", dest, "-t", t]
+        stem = Path(binary).stem.lower()
+        if suffix != ".jar" and ("halign5" in stem or "halign4" in stem):
+            args = ["-i", src, "-o", dest, "-t", t]
+            if "halign5" in stem:
+                args.insert(0, "--no-reference-output")
+        else:
+            args = ["-t", t, "-o", dest, src]
     elif method == "fmalign2_mafft":
         args = ["-i", src, "-o", dest, "-p", "mafft", "-t", t]
     elif method == "realign_n":
@@ -129,24 +130,41 @@ def build_command(
     return prefix + args, False
 
 
-def _prepare(path: Path, work: Path, db: sqlite3.Connection, refine: bool) -> tuple[int, bool]:
+def _prepare(
+    path: Path,
+    work: Path,
+    db: sqlite3.Connection,
+    *,
+    refine: bool,
+    normalize_rna: bool,
+    allow_iupac_n_restore: bool,
+) -> tuple[int, bool]:
     db.execute(
-        "CREATE TABLE records (id TEXT PRIMARY KEY, header TEXT, residues BLOB) WITHOUT ROWID"
+        "CREATE TABLE records (id TEXT PRIMARY KEY, header TEXT, digest BLOB, original TEXT) "
+        "WITHOUT ROWID"
     )
     rna = False
     count = 0
 
     def normalized():
         nonlocal count, rna
+        has_t = False
         for count, row in enumerate(read_fasta(path), 1):
             key = f"seq{count:09d}"
             seq = row.sequence.upper().replace(".", "-")
-            if refine:
+            if normalize_rna:
                 rna |= "U" in seq
+                has_t |= "T" in seq
+                if rna and has_t:
+                    raise ValueError("Input mixes DNA 'T' and RNA 'U' residues.")
                 seq = seq.replace("U", "T")
-            else:
+            if not refine:
                 seq = seq.replace("-", "")
-            db.execute("INSERT INTO records VALUES (?,?,?)", (key, row.header, residue_digest(seq)))
+            original = seq if allow_iupac_n_restore else None
+            db.execute(
+                "INSERT INTO records VALUES (?,?,?,?)",
+                (key, row.header, residue_digest(seq), original),
+            )
             yield Record(key, seq)
 
     write_fasta(work / "input.fasta", normalized())
@@ -158,21 +176,50 @@ def _prepare(path: Path, work: Path, db: sqlite3.Connection, refine: bool) -> tu
     return count, rna
 
 
-def _verified(path: Path, db: sqlite3.Connection, rna: bool):
+def _restore_iupac(seq: str, original: str) -> str:
+    """Only an N at the corresponding ambiguous input residue may be repaired."""
+    if len(seq) - seq.count("-") != len(original):
+        raise ValueError(_RESIDUE_ERROR)
+    restored = list(seq)
+    index = 0
+    for column, actual in enumerate(seq):
+        if actual == "-":
+            continue
+        expected = original[index]
+        index += 1
+        if actual != expected:
+            if actual != "N" or expected not in "RYSWKMBDHV":
+                raise ValueError(_RESIDUE_ERROR)
+            restored[column] = expected
+    return "".join(restored)
+
+
+def _verified(
+    path: Path, db: sqlite3.Connection, rna: bool, *, allow_iupac_n_restore: bool = False
+):
     width = None
     if not path.is_file() or not path.stat().st_size:
         raise ValueError("Aligner produced no FASTA output.")
     for row in read_fasta(path):
-        found = db.execute("SELECT header,residues FROM records WHERE id=?", (row.id,)).fetchone()
-        if not found or residue_digest(row.sequence) != found[1]:
-            raise ValueError("Aligner changed IDs or ungapped residues.")
+        found = db.execute(
+            "SELECT header,digest,original FROM records WHERE id=?", (row.id,)
+        ).fetchone()
+        if not found:
+            raise ValueError(_RESIDUE_ERROR)
+        header, digest, original = found
+        seq = row.sequence.upper().replace(".", "-")
+        if residue_digest(seq) != digest:
+            if not allow_iupac_n_restore or original is None:
+                raise ValueError(_RESIDUE_ERROR)
+            seq = _restore_iupac(seq, original)
+            if residue_digest(seq) != digest:
+                raise ValueError(_RESIDUE_ERROR)
         if width is None:
             width = len(row.sequence)
         if len(row.sequence) != width or not width:
             raise ValueError("Aligner output has empty or unequal-length rows.")
         db.execute("DELETE FROM records WHERE id=?", (row.id,))
-        seq = row.sequence.upper().replace(".", "-")
-        yield Record(found[0], seq.replace("T", "U") if rna else seq)
+        yield Record(header, seq.replace("T", "U") if rna else seq)
     if width is None or db.execute("SELECT 1 FROM records LIMIT 1").fetchone():
         raise ValueError("Aligner output is missing FASTA records.")
 
@@ -247,7 +294,8 @@ def run_local(
     algorithm_params: dict | None = None,
 ) -> dict:
     tools = discover_tools()
-    key = TOOL.get(method, method)
+    method = _local_method(method)
+    key = TOOL_KEY.get(method, method)
     if key not in tools:
         raise ValueError(install_hint(method))
     timeout = timeout_seconds if timeout_seconds is not None else Settings().local_timeout
@@ -263,7 +311,15 @@ def run_local(
     if input_path.resolve() == target.resolve():
         raise ValueError("Choose a different output directory to preserve the input.")
     with _scratch(output_dir) as work, temporary_index() as db:
-        n, rna = _prepare(input_path, work, db, refine)
+        allow_restore = not protein and method in ("halign3", "minipoa")
+        n, rna = _prepare(
+            input_path,
+            work,
+            db,
+            refine=refine,
+            normalize_rna=not protein,
+            allow_iupac_n_restore=allow_restore,
+        )
         cmd, stdout = build_command(
             tools[key],
             method,
@@ -274,8 +330,11 @@ def run_local(
             algorithm_params=algorithm_params,
         )
         env = dict(os.environ, OMP_NUM_THREADS=str(threads))
+        # Conda wrappers such as realign_n launch companion executables by name.
+        directories = [str(Path(tools[key]).parent)]
         if "mafft" in tools:
-            env["PATH"] = str(Path(tools["mafft"]).parent) + os.pathsep + env.get("PATH", "")
+            directories.append(str(Path(tools["mafft"]).parent))
+        env["PATH"] = os.pathsep.join([*dict.fromkeys(directories), env.get("PATH", "")])
         if method == "fmalign2_mafft":
             for name in ("temp", "input", "output"):
                 (work / name).mkdir()
@@ -306,7 +365,10 @@ def run_local(
             if proc.returncode:
                 raise ValueError(f"{method} exited with code {proc.returncode}. {tail}")
         with atomic_path(target) as temp:
-            write_fasta(temp, _verified(work / "result.fasta", db, rna))
+            verified = _verified(
+                work / "result.fasta", db, rna, allow_iupac_n_restore=allow_restore
+            )
+            write_fasta(temp, verified)
         return {
             "backend": "local",
             "method": method,

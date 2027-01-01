@@ -13,6 +13,8 @@ Method = Literal[
     "muscle5",
     "halign",
     "halign3",
+    "halign4",
+    "halign5",
     "fmalign2_mafft",
     "minipoa",
     "mafft",

@@ -2,21 +2,55 @@
 
 Start with homology, locus boundaries and orientation. Very different lengths can reflect partial sequences, different domains or assembly artifacts. Equal length alone says little about positional homology. Keep input identifiers stable across all methods.
 
-## Advisory routing versus execution
+## EasyMSA CART selector
 
-EasyMSA cloud `algorithm=auto` runs its adaptive decision tree (CART). The inspection rules below are transparent client heuristics. They do not reproduce the service's learned thresholds. Record `algorithm.resolvedName` and any refinement fallback when reporting an actual cloud run.
+`inspect_fasta`, `easymsa-mcp inspect` and the portable [fasta_qc.py](../scripts/fasta_qc.py) run the same trained 12-level, 115-leaf tree locally. The model is `easymsa-halign5-n10000-20261111` (selector `0.4.2-halign5-n10000-20261111`). Inspection requires no upload. Protein cohorts always receive a SuperMUSCLE recommendation, with `align` through 500 rows and `super5` above. Mixed, empty and invalid inputs need correction. Alignment requires at least two nonempty records.
 
-| Data and priority order | Inspection recommendation | What to verify |
+For DNA/RNA, read `selector_decision` for the eight measured features, route, selected plan, training-domain flag and leaf probabilities. The first matching row governs selection.
+
+| Condition | `selection_route` | Plan |
 | --- | --- | --- |
-| Empty, mixed, invalid or fewer than two informative rows | Resolve input issues | Characters, file type, strand and record boundaries |
-| Protein at any scale | [SuperMUSCLE](https://github.com/pinglu-zhang/SuperMUSCLE) (EasyMSA cloud `algorithm=muscle5` or local `supermuscle`), MAFFT, MUSCLE 5 or Clustal Omega | Stop markers (`*`), domain homology, fragments and downstream need for codon coordinates |
-| DNA/RNA, at least 10,000 records | HAlign (`halign3`), even if long | High-throughput guard. Check divergence before relying on conserved anchors |
-| Remaining DNA/RNA with median length ≥15,000 | FMAlign2 with MAFFT (`fmalign2_mafft`) | Long homologous spans and collinearity. Check inversions and different circular origins |
-| ≥200 nucleotide records, overlap ≥0.65 | HAlign | Check whether repetitive sequence inflates overlap |
-| ≥200 shorter nucleotide records, overlap 0.15–0.65 or unavailable | minipoa | Inspect indel-rich regions and ordering sensitivity |
-| Remaining small or divergent sets | MAFFT | Confirm homology and inspect the most divergent rows |
+| At least 10,000 nonempty records, regardless of length | `forced_n_gte_10000` | `halign5` |
+| Within the training domain of 20–10,000 records and median ungapped length 127–10,073 | `decision_tree` | Follow each split left at or below its threshold, right otherwise. Use the leaf's stored prediction. |
+| 3,000–9,999 records, median above 10,073 and at most 1,000,000, length SD / median ≤ 0.02 and mean similarity ≥ 0.99 | `guarded_out_of_domain` | `halign5` |
+| All other out-of-domain cohorts, including the 12-row demo | `out_of_domain_fallback` | `minipoa` |
 
-The order matters. Exact 0.65 follows the HAlign branch. Local automatic execution prefers an available recommended program, then compatible alternatives. Specify `method` when the choice is scientifically important. Inspect the resulting command. An explicit unavailable method fails with installation guidance.
+At exactly 10,000 rows the priority rule can apply even when `in_domain` is true. Only tree predictions include normalized class counts. The largest count can differ from the stored prediction.
+
+The `uniform-jaccard-2000-v1` features use nonempty ungapped rows with U treated as T.
+
+- **Cohort statistics** include record count, exact median length, sample SD of lengths and sample SD of per-row canonical GC fractions. A row with no canonical bases contributes a GC fraction of zero.
+- **5-mer statistics** use up to 2,000 records sampled uniformly by reservoir sampling with seed 42. Each record contributes its set of distinct unambiguous 5-mers across the full sequence. `kmer_distinct` counts their union. `kmer_diversity` divides that count by the sum of set sizes, or returns zero for an empty union.
+- **Pairwise similarity** gives the mean and sample SD of set Jaccard scores over up to 2,000 distinct unordered pairs sampled uniformly with seed 42. Two empty sets score one. With no pairs, the mean is one. An SD with fewer than two observations is zero. The separate 7-mer strand check below has its own sample limit.
+
+## Two-tier local fallback order
+
+Read each row from left to right. Local `method="auto"` chooses the first installed compatible program. The in-house `malab` engines form Tier 1. The legacy compatibility engines form Tier 2. A `mafft_auto` prediction puts MAFFT first if it is available.
+
+| Inspection plan | `recommended_method` | First choice and in-house alternatives | Remaining legacy fallbacks |
+| --- | --- | --- | --- |
+| Protein | `supermuscle` | SuperMUSCLE | MAFFT → MUSCLE 5 → Clustal Omega |
+| `halign5` | `halign3` | HAlign → minipoa → FMAlign2 → SuperMUSCLE | MAFFT → MUSCLE 5 → Clustal Omega |
+| `fmalign2_mafft` | `fmalign2_mafft` | FMAlign2 → HAlign → minipoa → SuperMUSCLE | MAFFT → MUSCLE 5 → Clustal Omega |
+| `minipoa` | `minipoa` | minipoa → SuperMUSCLE → HAlign → FMAlign2 | MAFFT → MUSCLE 5 → Clustal Omega |
+| `mafft_auto` | `mafft`, mode `auto` | MAFFT `--auto` → minipoa → SuperMUSCLE → HAlign → FMAlign2 | MUSCLE 5 → Clustal Omega |
+
+`recommended_tool_available` checks the specific binary. `inhouse_tool_available` checks for any compatible in-house initial aligner. `resolved_local_method` previews the installed choice or returns `null`. ReAlign-N is reserved for nucleotide refinement. Explicit local methods require their own executable. A failed command stops the run.
+
+If automatic selection uses a legacy engine in place of a recommended in-house one, `legacy_fallback_used` is true. A switch from a nucleotide specialist to SuperMUSCLE sets it to false. Both cases include `inhouse_recommended_method` and `promotion_notice`. Relay the advice separately from the Methods summary. Cloud `auto` still resolves the nucleotide method on the server. Record `algorithm.resolvedName` and any refinement fallback for the actual cloud run.
+
+## Cross-platform Conda installation (`-c malab`)
+
+| Engine | Linux / WSL2 | Native macOS / Windows | Conda command |
+| --- | --- | --- | --- |
+| SuperMUSCLE | Yes | Yes | `conda install -c malab -c conda-forge supermuscle` |
+| HAlign-5 | Yes | No | `conda install -c malab -c conda-forge -c bioconda halign5` |
+| HAlign-4 | Yes | No | `conda install -c malab -c conda-forge -c bioconda halign4` |
+| FMAlign2 | Yes | No | `conda install -c malab -c conda-forge -c bioconda fmalign2` |
+| minipoa | Yes | No | `conda install -c malab -c conda-forge minipoa` |
+| ReAlign-N | Yes | No | `conda install -c malab -c conda-forge -c bioconda realign_n` |
+
+Run the wrapper in the same environment. The aliases `halign`, `halign4` and `halign5` map to `halign3`. Discovery tries `halign5`, `halign4`, then `halign`. Set `EASYMSA_HALIGN_BIN` to pin an executable. For data approved for upload, `backend="easymsa_cloud"` provides the engines without local installation. Private runs stay local.
 
 ## Interpreting the inspector
 
@@ -24,7 +58,7 @@ The order matters. Exact 0.65 follows the HAlign branch. Local automatic executi
 - Nucleotide ambiguity supports IUPAC codes. GC uses canonical A/C/G/T/U in the denominator. The inspector treats `.` and `-` as gaps.
 - Protein-like letters outside the nucleotide alphabet and `.faa` input help identify proteins. Short amino acid strings entirely within the IUPAC nucleotide alphabet can be ambiguous. Supply a correctly named `.faa` for known proteins on either backend.
 - The default compares at most 200 records with the first reference having informative 7-mers. It uses the first and last 16,384 symbols for longer rows. Increase `sample_pairs` up to 2,000 for more comparisons.
-- The similarity score averages Jaccard overlap of distinct unambiguous words, using the better strand for nucleotides. It is sensitive to repeats, short rows, ordering and word length. It cannot be read as percent identity.
+- The top-level `kmer_similarity` averages Jaccard overlap of distinct unambiguous 7-mers, using the better strand for nucleotides. It is sensitive to repeats, short rows, ordering and word length. It cannot be read as percent identity.
 - A strand flag requires at least three reverse matches, more than twice the forward matches and at least 25% overlap relative to the smaller word set. Check the reference's orientation too.
 - `cds_hint` requires at least 80% of rows to resemble an intact standard-code reading frame with start, terminal stop, no internal stop and length divisible by three. Alternative genetic codes, partial CDS and introns can defeat the heuristic.
 
@@ -45,7 +79,7 @@ Use `run_msa` with `algorithm_params` or CLI `--algorithm-params` for supported 
 | Add fragments | Partial queries on a full-length backbone | `--addfragments partial.fa existing.fa` |
 | Check strand | Orientation varies and strand correction is intended | `--adjustdirection input.fa` |
 
-The local wrapper defaults to L-INS-i below 200 rows and `--auto` otherwise. Select `localpair`, `globalpair`, `fast` or `auto` with `mode`. Pair modes default to 1,000 iterations. Fast defaults to zero. Use `maxiterate` (0–1,000) for a specific count in these modes. Supplying only an iteration count at 200 or more rows selects `--retree 2`. Explicit `auto` leaves the strategy to MAFFT. Set `reorder` to true to permit row reordering. Other native strategies in the table require an external invocation.
+An automatic `mafft_auto` selection runs `--auto` even on small cohorts. Explicit MAFFT requests and legacy fallbacks default to L-INS-i below 200 rows and `--auto` otherwise. Select `localpair`, `globalpair`, `fast` or `auto` with `mode`. Pair modes default to 1,000 iterations. Fast defaults to zero. Use `maxiterate` (0–1,000) for a specific count in these modes. Supplying only an iteration count at 200 or more rows selects `--retree 2`. Explicit `auto` leaves the strategy to MAFFT. Set `reorder` to true to permit row reordering. Other native strategies in the table require an external invocation.
 
 When adding records, existing columns can move as new sites appear. `--keeplength` can discard insertions to preserve the coordinate system. `--mapout` records correspondence. Direction correction can prefix changed identifiers with `_R_`. Preserve an ID map and compare strand flags afterward. See the [MAFFT manual](https://mafft.cbrc.jp/alignment/software/manual/manual.html), [sequence addition guide](https://mafft.cbrc.jp/alignment/software/addsequences.html) and [direction options](https://mafft.cbrc.jp/alignment/software/adjustdirection.html).
 

@@ -467,7 +467,15 @@ def test_install_hints_are_specific(tmp_path, fasta, method, key, detail):
     result = run_msa(fasta("ACT", "ACG"), str(tmp_path), privacy="local_only", method=method)
     assert result["status"] == "error"
     assert detail in result["message"] and f"EASYMSA_{key.upper()}_BIN" in result["message"]
-    assert ("SuperMUSCLE" in result["message"]) == (key == "supermuscle")
+    offers_cross_platform = key in {
+        "supermuscle",
+        "mafft",
+        "muscle",
+        "clustalo",
+    } or not sys.platform.startswith("linux")
+    assert (
+        "conda install -c malab -c conda-forge supermuscle" in result["message"]
+    ) == offers_cross_platform
 
 
 def test_width_and_slice_path_diagnostics(tmp_path, fasta, capsys, remote):
