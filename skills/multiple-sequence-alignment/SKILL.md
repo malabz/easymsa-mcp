@@ -3,7 +3,7 @@ name: multiple-sequence-alignment
 description: "Use when aligning homologous DNA, RNA or protein FASTA (.fa/.fasta/.faa/.aln) sequences, running SuperMUSCLE, MAFFT, MUSCLE, HAlign, FMAlign2, minipoa or ReAlign-N, working with viral, organellar or rRNA cohorts, or performing alignment QC and coordinate slicing. 用于多序列比对（MSA）、核酸或蛋白质序列比对、比对精修、质量检查与区间切片。"
 license: MIT
 metadata:
-  version: "0.1.0"
+  version: "0.1.1"
   author: "EasyMSA Team"
   homepage: "https://easymsa.cn/"
   edam-topic: "topic_0182"
@@ -106,7 +106,7 @@ For `cds_hint`, clarify whether a codon-aware workflow is needed before ordinary
 For a private run use `privacy="local_only"` directly. Otherwise follow first-use onboarding above.
 For nucleotide cloud jobs, leave `method="auto"` to use the service's decision tree.
 For protein cloud jobs, `method="auto"` or `"supermuscle"` dispatches to **SuperMUSCLE** (`algorithm=muscle5`).
-The service rejects stop markers. Check the prepared input first.
+Both backends reject stop markers. Check the prepared input first.
 Use `recommended_method` and `recommended_mode` as local guidance.
 The client gives the 10,000-row HAlign guard priority over the long-sequence rule.
 For median length at least 15 kb, consider FMAlign2 with MAFFT.
@@ -157,6 +157,7 @@ For a combined cloud job check `realignment.status`. A final file can be the ini
 Call `summarize_alignment(input_path=aligned_path)` on the downloaded or local FASTA.
 Check row count against the input and account for any documented filtering.
 Use `extract_subalignment` (1-based inclusive columns or ungapped reference coordinates, preserving internal insertions) to inspect questionable regions.
+Write each slice to a separate file. Use `overwrite=True` only to replace an ordinary file. Managed run artifacts are protected.
 Present four items in your final handoff:
 - **Execution**: backend, resolved aligner/mode (not `"auto"`), and stage (`initial`/`refined`/`final`).
 - **QC metrics**: `rows × columns`, gap fraction, conserved columns, `per_sequence_mismatch_summary`, and MAD outlier IDs (flag for biological review; never auto-delete).

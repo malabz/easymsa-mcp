@@ -119,7 +119,9 @@ def test_subalignment_reference_and_filters(fasta, tmp_path):
     assert (interval["start_col"], interval["end_col"]) == (2, 5)
     assert interval["preview"] == ">row2\nA-CG\n>row3\nA-CA\n"
     assert [r.sequence for r in read_fasta(target)] == ["A-CG", "A-CA"]
-    result = extract_subalignment(path, str(target), sequence_ids=["row1"], start_col=5, end_col=8)
+    result = extract_subalignment(
+        path, str(target), sequence_ids=["row1"], start_col=5, end_col=8, overwrite=True
+    )
     assert result["preview"] == ">row1\nG--T\n"
     assert result["alignment_length"] == 4
 
@@ -149,5 +151,5 @@ def test_invalid_slice_preserves_destination(fasta, tmp_path, options):
     target = tmp_path / "existing.fa"
     target.write_text("old")
     with pytest.raises(ValueError):
-        extract_subalignment(fasta("ACG", "TGC"), str(target), **options)
+        extract_subalignment(fasta("ACG", "TGC"), str(target), overwrite=True, **options)
     assert target.read_text() == "old"

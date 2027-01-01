@@ -94,7 +94,9 @@ class AlphabetDetector:
         self.letters.update(letters)
         if not letters:
             return False
-        if letters <= NT and not self.protein_hint:
+        if letters <= NT:
+            if self.protein_hint:
+                return False
             self.has_nt |= letters <= _SIMPLE_NT and not letters.isdisjoint(_CANONICAL)
             return True
         if letters <= AA:
@@ -390,6 +392,17 @@ def inspect_fasta(input_path: str, sample_pairs: int = 200) -> dict:
         )
     if coding:
         warnings.append("Possible intact CDS. For dN/dS consider codon-aware PAL2NAL or MACSE.")
+    if (
+        alphabet == "protein"
+        and detector.protein_hint
+        and not detector.has_aa
+        and detector.letters
+        and detector.letters <= NT
+    ):
+        warnings.append(
+            "All residues also belong to the nucleotide alphabet; "
+            "protein classification relied on the .faa extension."
+        )
     if alphabet == "protein" and counts["*"]:
         warnings.append("Stop markers (*) are rejected by EasyMSA SuperMUSCLE protein jobs.")
     return {

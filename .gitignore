@@ -37,6 +37,8 @@ aligned.final.fasta
 aligned.final.fasta.gz
 initial.fasta
 .easymsa-submit.lock
+.easymsa-run.lock
+.*.easymsa.lock
 tmp/
 *.log
 

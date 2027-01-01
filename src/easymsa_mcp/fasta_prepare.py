@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 import sqlite3
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
@@ -10,6 +11,7 @@ from typing import Literal
 
 from .config import atomic_path
 from .fasta_stream import TAR_SUFFIXES, Record, read_fasta, temporary_index, write_fasta
+from .output_paths import check_new_file, reserve_output
 from .qc_router import (
     AlphabetDetector,
     KmerReference,
@@ -52,6 +54,25 @@ def _unique_id(db: sqlite3.Connection, identifier: str) -> str:
             output = f"{identifier}.{suffix}"
     db.execute("UPDATE ids SET suffix=? WHERE id=?", (suffix + 1, identifier))
     return output
+
+
+def check_protein_stops(row: Record, input_path: str | Path) -> None:
+    """Reject stops before alignment, with repair guidance only for terminal stops."""
+    if "*" not in row.sequence:
+        return
+    body = row.sequence.rstrip("*-.")
+    if "*" in body:
+        position = len(_ungapped(body[: body.index("*")])) + 1
+        raise ValueError(
+            f"Internal stop markers (*) found in protein record '{row.id}' at residue {position}. "
+            "Investigate translation table, frameshift or pseudogene "
+            "(do not strip internal stops blindly)."
+        )
+    raise ValueError(
+        f"Protein record '{row.id}' contains trailing stop markers (*). "
+        f"Run 'easymsa-mcp prepare {shlex.quote(str(Path(input_path)))} -o clean.faa' "
+        "(or prepare_fasta) first and review clean.faa.map.json."
+    )
 
 
 def _check_stops(row: Record, strip_terminal: bool, allow_internal: bool) -> tuple[str, int]:
@@ -130,30 +151,10 @@ def prepare_fasta(
     """
     source = Path(input_path).expanduser().absolute()
     target = Path(output_path).expanduser().absolute()
+    default_mapping = target.with_name(target.name + ".map.json")
     mapping = (
-        Path(id_map_path).expanduser().absolute()
-        if id_map_path is not None
-        else target.with_name(target.name + ".map.json")
+        Path(id_map_path).expanduser().absolute() if id_map_path is not None else default_mapping
     )
-    if source.resolve() == target.resolve():
-        raise ValueError("Use a different output path to preserve the input.")
-    if mapping.resolve() in (source.resolve(), target.resolve()):
-        raise ValueError("id_map_path must differ from both input and output paths.")
-    if target.is_dir() or target.name.lower().endswith((*TAR_SUFFIXES, ".zip")):
-        raise ValueError("Choose a plain FASTA output file or use .gz, .xz or .bz2.")
-    if not overwrite:
-        if target.exists():
-            raise ValueError(
-                f"Output file '{target}' already exists. "
-                "Choose a new output path or pass --overwrite (overwrite=True)."
-            )
-        if mapping.exists():
-            raise ValueError(
-                f"Provenance map '{mapping}' already exists. "
-                "Choose a new output path or pass --overwrite (overwrite=True)."
-            )
-    if mapping.is_dir():
-        raise ValueError(f"Provenance map '{mapping}' must be a file path.")
     auto = reverse_complement_ids == "auto"
     requested = set()
     if reverse_complement_ids is not None and not auto:
@@ -163,7 +164,20 @@ def prepare_fasta(
             raise ValueError("reverse_complement_ids must be 'auto' or a list of IDs.")
         requested = set(reverse_complement_ids)
 
-    with temporary_index() as db:
+    with reserve_output(target), temporary_index() as db:
+        if source.resolve() == target.resolve():
+            raise ValueError("Use a different output path to preserve the input.")
+        if target.is_dir() or target.name.lower().endswith((*TAR_SUFFIXES, ".zip")):
+            raise ValueError("Choose a plain FASTA output file or use .gz, .xz or .bz2.")
+        if not overwrite:
+            check_new_file(target)
+        for path in dict.fromkeys((mapping, default_mapping)):
+            if path.resolve() in (source.resolve(), target.resolve()):
+                raise ValueError("id_map_path must differ from both input and output paths.")
+            if not overwrite:
+                check_new_file(path, "Provenance map")
+            if path.is_dir():
+                raise ValueError(f"Provenance map '{path}' must be a file path.")
         count, alphabet = _index_input(source, db, deduplicate_ids, requested)
         if reverse_complement_ids is not None and alphabet not in ("dna", "rna"):
             raise ValueError(
@@ -244,6 +258,10 @@ def prepare_fasta(
                     f"Only {result['written_records']} sequence(s) remain after preparation; "
                     "alignment requires at least 2 sequences."
                 )
-        if overwrite and result["id_map_path"] is None:
-            mapping.unlink(missing_ok=True)
+        if (
+            overwrite
+            and default_mapping.exists()
+            and (result["id_map_path"] is None or mapping.resolve() != default_mapping.resolve())
+        ):
+            default_mapping.unlink(missing_ok=True)
     return result

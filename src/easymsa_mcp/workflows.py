@@ -2,22 +2,23 @@
 
 import json
 import math
-import shlex
 import sqlite3
 import time
+from contextlib import contextmanager
 from functools import wraps
 from pathlib import Path
-from typing import Literal, get_args
+from typing import Literal
 
 import httpx
 from pydantic import ValidationError, validate_call
 
 from .alignment_stats import extract_subalignment, summarize_alignment
-from .bundle import JOB_FILE, provenance, write_bundle
+from .bundle import provenance, write_bundle
 from .cloud_client import CloudError, EasyMSAClient, validate_realign_input
 from .config import Settings, configure_backend_preference
 from .discovery import discover_tools
-from .fasta_prepare import prepare_fasta
+from .fasta_prepare import check_protein_stops, prepare_fasta
+from .fasta_stream import read_fasta
 from .local_runner import install_hint, run_local, select_method
 from .models import (
     BackendChoice,
@@ -29,18 +30,10 @@ from .models import (
     Strictness,
     validate_algorithm_params,
 )
+from .output_paths import RUN_LOCK, SUBMIT_LOCK, _check_output, reserve_marker
 from .qc_router import inspect_fasta
 
 Privacy = Literal["default", "local_only"]
-RUN_ARTIFACTS = (
-    "aligned.fasta",
-    "aligned.fasta.gz",
-    "initial.fasta",
-    "alignment_report.json",
-    "report.md",
-    "reproduce.sh",
-    *(f"aligned.{stage}.fasta{suffix}" for stage in get_args(Stage) for suffix in ("", ".gz")),
-)
 
 
 def structured(fn):
@@ -83,21 +76,19 @@ def preference_required(preference: dict) -> dict:
     }
 
 
-def _check_output(path: Path, directory: Path) -> None:
-    source = path.resolve()
-    if any(source == (directory / name).resolve() for name in (*RUN_ARTIFACTS, JOB_FILE)):
-        raise ValueError("Choose a different output directory to preserve the input.")
-    if (directory / JOB_FILE).exists():
-        raise ValueError(
-            f"An EasyMSA job is already saved in '{directory}'. Resume or inspect it with "
-            f"'easymsa-mcp status -o {shlex.quote(str(directory))}' (or get_msa_job), "
-            "or choose a new output directory."
-        )
-    if any((directory / name).exists() for name in RUN_ARTIFACTS):
-        raise ValueError(
-            f"Output directory '{directory}' already contains alignment results. "
-            f"Review '{directory / 'report.md'}' or choose a new output directory."
-        )
+@contextmanager
+def _reserve_run_dir(path: Path, directory: Path):
+    conflict = (
+        f"Another alignment or refinement is currently running in '{directory}'. "
+        "Choose a separate output directory."
+    )
+    with reserve_marker(directory / RUN_LOCK, conflict):
+        if (directory / SUBMIT_LOCK).exists():
+            raise ValueError(
+                "Another submission has reserved this directory. Check its job status."
+            )
+        _check_output(path, directory)
+        yield
 
 
 def _validate_input(report: FastaInspectionReport) -> None:
@@ -184,8 +175,12 @@ def _execute(
     if refine and active == "easymsa_cloud":
         validate_realign_input(path)
     protein = report.alphabet == "protein"
+    if protein and not refine:
+        for row in read_fasta(path):
+            check_protein_stops(row, path)
     if protein and (refine or realign_enabled):
         raise ValueError("ReAlign-N only supports nucleotide alignments.")
+    requested_method = method
     fallback = False
     if protein and active == "easymsa_cloud":
         if method in ("halign", "halign3", "fmalign2_mafft", "minipoa"):
@@ -224,8 +219,8 @@ def _execute(
         "--realign-pattern",
         realign_pattern,
     ]
-    if privacy == "local_only":
-        args.extend(["--privacy", privacy])
+    if active == "local":
+        args.extend(["--privacy", "local_only"])
     if not refine:
         args.extend(
             [
@@ -248,36 +243,41 @@ def _execute(
     if not decompress_fasta:
         args.append("--no-decompress-fasta")
     metadata = provenance(path, qc, args, started)
+    if not refine:
+        metadata["requested_method"] = requested_method
     if active == "local":
-        options = {
-            "threads": threads,
-            "timeout_seconds": timeout_seconds,
-            "realign_pattern": realign_pattern,
-        }
-        result = run_local(
-            path,
-            directory,
-            "realign_n" if refine else method,
-            output_name="initial.fasta" if realign_enabled else "aligned.fasta",
-            protein=protein,
-            algorithm_params=algorithm_params,
-            **options,
-        )
-        if realign_enabled:
-            initial = result
-            result = run_local(Path(initial["alignment_path"]), directory, "realign_n", **options)
-            result.update(
-                method=method,
-                initial_path=initial["alignment_path"],
-                initial_command=initial["command"],
-                realignment={"status": "completed", "pattern": realign_pattern},
+        with _reserve_run_dir(path, directory):
+            options = {
+                "threads": threads,
+                "timeout_seconds": timeout_seconds,
+                "realign_pattern": realign_pattern,
+            }
+            result = run_local(
+                path,
+                directory,
+                "realign_n" if refine else method,
+                output_name="initial.fasta" if realign_enabled else "aligned.fasta",
+                protein=protein,
+                algorithm_params=algorithm_params,
+                **options,
             )
-        if fallback:
-            result["fallback_reason"] = (
-                "Protein input was routed to a local aligner. No upload was made."
-            )
-        result["summary"] = summarize_alignment(result["alignment_path"])
-        return write_bundle(directory, metadata, result)
+            if realign_enabled:
+                initial = result
+                result = run_local(
+                    Path(initial["alignment_path"]), directory, "realign_n", **options
+                )
+                result.update(
+                    method=method,
+                    initial_path=initial["alignment_path"],
+                    initial_command=initial["command"],
+                    realignment={"status": "completed", "pattern": realign_pattern},
+                )
+            if fallback:
+                result["fallback_reason"] = (
+                    "Protein input was routed to a local aligner. No upload was made."
+                )
+            result["summary"] = summarize_alignment(result["alignment_path"])
+            return write_bundle(directory, metadata, result)
 
     with EasyMSAClient() as client:
         kwargs = {"job_name": job_name, "realign_pattern": realign_pattern, "metadata": metadata}

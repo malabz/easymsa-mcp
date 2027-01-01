@@ -32,6 +32,8 @@ def render() -> str:
         "",
         *sorted(imports),
     ]
+    demo = (SOURCE / "assets" / DEMO).read_text(encoding="utf-8")
+    sections.append(f'_DEMO_FASTA = """{demo}"""')
     return "\n\n\n".join(["\n".join(header), *sections, ENTRYPOINT]) + "\n"
 
 
@@ -47,9 +49,18 @@ ENTRYPOINT = """def main() -> int:
     try:
         if args.show_preference or args.set_default_backend:
             result = configure_backend_preference(args.set_default_backend)
+        elif args.demo:
+            demo = Path(__file__).resolve().parent.parent / "assets" / "demo_viral_nt.fasta"
+            if demo.is_file():
+                result = inspect_fasta(str(demo))
+            else:
+                with tempfile.TemporaryDirectory() as directory:
+                    embedded = Path(directory) / demo.name
+                    embedded.write_text(_DEMO_FASTA, encoding="utf-8", newline="\\n")
+                    result = inspect_fasta(str(embedded))
+                    result["input_path"] = demo.name
         else:
-            demo = Path(__file__).resolve().parents[1] / "assets" / "demo_viral_nt.fasta"
-            result = inspect_fasta(str(demo if args.demo else args.input))
+            result = inspect_fasta(str(args.input))
     except (ValueError, OSError, sqlite3.Error) as exc:
         result = {"status": "error", "message": str(exc)}
     print(json.dumps(result, indent=None if args.json else 2))

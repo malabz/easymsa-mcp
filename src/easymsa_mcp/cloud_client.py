@@ -19,10 +19,12 @@ from uuid import uuid4
 
 import httpx
 
-from .bundle import JOB_FILE, residue_digest, sha256, write_bundle
+from .bundle import JOB_FILE, alignment_dimensions, residue_digest, sha256, write_bundle
 from .config import Settings, atomic_path, write_json
+from .fasta_prepare import check_protein_stops
 from .fasta_stream import read_fasta, upload_stream
 from .models import PATTERNS, CloudSubmission, JobCredentials, Pattern, Stage
+from .output_paths import LOCAL_RESULTS, RUN_LOCK, SUBMIT_LOCK, _check_output, reserve_marker
 
 # CLI calls can opt into polling updates without exposing callbacks to MCP clients.
 poll_progress: ContextVar[Callable[[str, float], None] | None] = ContextVar(
@@ -54,13 +56,8 @@ def validate_protein_cloud_input(input_path: str | Path) -> None:
     allowed = set("ACDEFGHIKLMNPQRSTVWYBXZJUO-.")
     count = 0
     for count, row in enumerate(read_fasta(input_path), 1):
+        check_protein_stops(row, input_path)
         seq = row.sequence.upper()
-        if "*" in seq:
-            raise ValueError(
-                f"EasyMSA SuperMUSCLE rejects stop markers (*) in record '{row.id}'. "
-                "Run 'easymsa-mcp prepare <input> -o clean.faa' (or prepare_fasta) to strip "
-                "trailing stop markers and review the .map.json file."
-            )
         bad = set(seq) - allowed
         if bad:
             raise ValueError(
@@ -137,6 +134,18 @@ def _summary(value: dict) -> dict:
     return compact
 
 
+def _alignment_summary(value: dict) -> dict:
+    """Keep dimensions available for verification even if diagnostics are truncated."""
+    compact = _summary(value)
+    rows, width, _ = alignment_dimensions(value)
+    if (rows, width) != alignment_dimensions(compact)[:2]:
+        if rows is not None:
+            compact["sequence_count"] = rows
+        if width is not None:
+            compact["alignment_length"] = width
+    return compact
+
+
 def _completed_runtime(state: dict, saved: dict, directory: Path) -> float:
     """Prefer the server clock, then the first observation of completion."""
     start, end = state.get("startedAt"), state.get("completedAt")
@@ -162,12 +171,89 @@ def _completed_runtime(state: dict, saved: dict, directory: Path) -> float:
     return round(max(0.0, now - (saved.get("provenance") or {}).get("started_at", now)), 4)
 
 
-def _residue_counts(path: Path) -> Counter[bytes]:
-    return Counter(residue_digest(row.sequence) for row in read_fasta(path))
+def _matches_input(input_items: list[tuple[str, bytes]], observed: dict[str, bytes]) -> bool:
+    """Allow reordered rows, keeping every digest bound to its original identifier."""
+    if len(input_items) != len(observed):
+        return False
+    raw_ids = {identifier for identifier, _ in input_items}
+    if len(raw_ids) == len(input_items):
+        return dict(input_items) == observed
+
+    # As in prepare_fasta, reserve even raw IDs that appear later in the file.
+    expected = {}
+    suffixes = Counter()
+    for identifier, digest in input_items:
+        suffixes[identifier] += 1
+        name = identifier
+        if suffixes[identifier] > 1:
+            name = f"{identifier}.{suffixes[identifier]}"
+            while name in raw_ids:
+                suffixes[identifier] += 1
+                name = f"{identifier}.{suffixes[identifier]}"
+        expected[name] = digest
+    if observed == expected:
+        return True
+
+    # A server can skip different suffixes on collision. Only collapse numeric
+    # suffixes of repeated IDs, never a name present in the original input.
+    if observed.keys() == expected.keys() or not raw_ids.issubset(observed):
+        return False
+    pairs = Counter()
+    for name, digest in observed.items():
+        if name not in raw_ids:
+            base, _, suffix = name.rpartition(".")
+            if (
+                suffixes[base] < 2
+                or not suffix.isdecimal()
+                or suffix.startswith("0")
+                or suffix == "1"
+            ):
+                return False
+            name = base
+        pairs[name, digest] += 1
+    return pairs == Counter(input_items)
 
 
-def _verify_download(saved: dict, alignment: Path) -> str:
-    """Check residue multiplicities before publishing any file, allowing row reordering."""
+def _verify_download(saved: dict, downloaded: Path, summary: dict | None = None) -> str:
+    """Validate the entire staged FASTA before deciding whether input comparison is possible."""
+    observed_pairs: dict[str, bytes] = {}
+    seen_ids = observed_pairs.keys()  # Live view avoids a second index for large downloads.
+    width: int | None = None
+    row_count = 0
+    try:
+        for row_count, row in enumerate(read_fasta(downloaded), 1):
+            identifier = row.id
+            if not row.sequence.strip("-."):
+                raise CloudError(
+                    "INTEGRITY_MISMATCH", "Downloaded alignment has an empty or all-gap row."
+                )
+            if identifier in seen_ids:
+                raise CloudError(
+                    "INTEGRITY_MISMATCH", "Downloaded alignment has duplicate sequence IDs."
+                )
+            if width is None:
+                width = len(row.sequence)
+            elif len(row.sequence) != width:
+                raise CloudError(
+                    "INTEGRITY_MISMATCH", "Downloaded alignment has unequal row lengths."
+                )
+            observed_pairs[identifier] = residue_digest(row.sequence)
+    except ValueError as exc:
+        raise CloudError("INTEGRITY_MISMATCH", "Downloaded alignment is not valid FASTA.") from exc
+    if not row_count:
+        raise CloudError("INTEGRITY_MISMATCH", "Downloaded alignment is empty.")
+    expected_rows, expected_width, _ = alignment_dimensions(summary or {})
+    if expected_rows is not None and row_count != expected_rows:
+        raise CloudError(
+            "INTEGRITY_MISMATCH",
+            f"Downloaded row count ({row_count}) does not match server summary ({expected_rows}).",
+        )
+    if expected_width is not None and width != expected_width:
+        raise CloudError(
+            "INTEGRITY_MISMATCH",
+            f"Downloaded alignment width ({width}) does not match server summary ({expected_width}).",
+        )
+
     provenance = saved.get("provenance") or {}
     mode = saved.get("preprocess_mode")
     if mode == "filter" or (mode is None and "filter" in provenance.get("cli_arguments", [])):
@@ -179,13 +265,13 @@ def _verify_download(saved: dict, alignment: Path) -> str:
     try:
         if not source.is_file() or (expected and sha256(source) != expected):
             return "no_local_input"
-        original = _residue_counts(source)
+        input_items = [(row.id, residue_digest(row.sequence)) for row in read_fasta(source)]
     except OSError:
         return "no_local_input"
-    if original != _residue_counts(alignment):
+    if not _matches_input(input_items, observed_pairs):
         raise CloudError(
             "INTEGRITY_MISMATCH",
-            "Downloaded cloud alignment did not match the original ungapped input sequences.",
+            "Downloaded cloud alignment sequence IDs or ungapped residues do not match the original input.",
         )
     return "verified"
 
@@ -217,24 +303,28 @@ def _json(response: httpx.Response) -> dict:
 
 
 @contextmanager
-def _reserve_submission(directory: Path):
+def _reserve_submission(directory: Path, *, import_job_id: str | None = None):
     """Serialize competing POSTs and check directory writability before transfer."""
-    directory.mkdir(parents=True, exist_ok=True)
-    marker = directory / ".easymsa-submit.lock"
-    try:
-        marker.touch(exist_ok=False)
-    except FileExistsError:
-        raise ValueError(
-            "Another submission has reserved this directory. Check its job status."
-        ) from None
-    try:
+    conflict = "Another submission has reserved this directory. Check its job status."
+    with reserve_marker(directory / SUBMIT_LOCK, conflict):
+        running = (directory / RUN_LOCK).exists()
+        if import_job_id is not None and (
+            running or any((directory / name).exists() for name in LOCAL_RESULTS)
+        ):
+            raise ValueError(
+                f"Output directory '{directory}' already contains local alignment results. "
+                f"Choose a new directory to import cloud job '{import_job_id}'."
+            )
+        if running:
+            raise ValueError(
+                f"Another alignment or refinement is currently running in '{directory}'. "
+                "Choose a separate output directory."
+            )
         if (directory / JOB_FILE).exists():
             raise ValueError(
                 "This job already exists. Resume it with status or choose a new directory."
             )
         yield
-    finally:
-        marker.unlink(missing_ok=True)
 
 
 class EasyMSAClient:
@@ -326,11 +416,10 @@ class EasyMSAClient:
 
     def _submit(self, endpoint, input_path, output_dir, fields, metadata):
         directory = Path(output_dir).expanduser().absolute()
-        with (
-            _reserve_submission(directory),
-            upload_stream(input_path, scratch_dir=directory) as upload,
-        ):
-            response = self.http.post(endpoint, data=fields, files={"input_file": upload})
+        with _reserve_submission(directory):
+            _check_output(Path(input_path).expanduser(), directory)
+            with upload_stream(input_path, scratch_dir=directory) as upload:
+                response = self.http.post(endpoint, data=fields, files={"input_file": upload})
             body = _json(response)
             if response.status_code != 202:
                 raise CloudError("NOT_ACCEPTED", "Expected HTTP 202 from EasyMSA.")
@@ -410,6 +499,7 @@ class EasyMSAClient:
         decompress: bool,
         *,
         saved: dict | None = None,
+        summary: dict | None = None,
     ) -> dict:
         if stage not in get_args(Stage):
             raise ValueError("Unknown result stage.")
@@ -427,21 +517,17 @@ class EasyMSAClient:
                 with stage_file.open("wb") as out:
                     for chunk in response.iter_bytes():
                         out.write(chunk)
-            selected = files.enter_context(atomic_path(plain)) if decompress else stage_file
-            with gzip.open(stage_file, "rb") as src:
-                if not src.peek(1).lstrip().startswith((b">", b"\xef\xbb\xbf>")):
-                    raise ValueError("Downloaded file does not contain FASTA.")
-                if decompress:
-                    with selected.open("wb") as dst:
-                        shutil.copyfileobj(src, dst, 1024 * 1024)
-                verification = _verify_download(saved or {}, selected)
-                if not decompress and verification != "verified":
-                    # Without a FASTA comparison, still read through the gzip trailer.
-                    while src.read(1024 * 1024):
-                        pass
+            selected = stage_file
+            if decompress:
+                selected = files.enter_context(atomic_path(plain))
+                with gzip.open(stage_file, "rb") as src, selected.open("wb") as dst:
+                    shutil.copyfileobj(src, dst, 1024 * 1024)
+            verification = _verify_download(saved or {}, selected, summary)
             shutil.copy2(stage_file, files.enter_context(atomic_path(stage_gz)))
             if decompress:
                 shutil.copy2(selected, files.enter_context(atomic_path(stage_plain)))
+        if not decompress:
+            plain.unlink(missing_ok=True)
         return {
             "compressed_path": str(compressed),
             "alignment_path": str(plain if decompress else compressed),
@@ -467,7 +553,7 @@ class EasyMSAClient:
         if job_id is not None:
             requested = JobCredentials(jobId=job_id, token=token)
             if not handle.exists():
-                with _reserve_submission(directory):
+                with _reserve_submission(directory, import_job_id=job_id):
                     self.save_job(directory, requested, {}, "auto")
         saved = json.loads(handle.read_text(encoding="utf-8"))
         job = JobCredentials.model_validate(saved)
@@ -502,9 +588,13 @@ class EasyMSAClient:
                 if not status:
                     raise CloudError("INVALID_RESPONSE", "No job status in the EasyMSA response.")
                 result.update(remote_status=status, progress=state.get("progress"))
-                if state.get("expiresAt") and state["expiresAt"] != saved.get("expiresAt"):
+                expiry_changed = state.get("expiresAt") and state["expiresAt"] != saved.get(
+                    "expiresAt"
+                )
+                if expiry_changed:
                     saved["expiresAt"] = state["expiresAt"]
-                    write_json(handle, saved)
+                    if status != "completed":
+                        write_json(handle, saved)
                 if status in ("completed", "failed", "expired", "cancelled", "canceled"):
                     break
                 now = time.monotonic()
@@ -531,12 +621,12 @@ class EasyMSAClient:
                 result["preprocess"] = _summary(preprocess)
             if state.get("realignment"):
                 result["realignment"] = _summary(state["realignment"])
+                version = result["realignment"].get("version")
+                if isinstance(version, str) and job.token in version:
+                    del result["realignment"]["version"]
             if status != "completed":
                 return {**result, "status": status, "failure": _summary(state.get("failure") or {})}
             elapsed = _completed_runtime(state, saved, directory)
-            if saved.get("completed_runtime_seconds") != elapsed:
-                saved["completed_runtime_seconds"] = elapsed
-                write_json(handle, saved)
             result["runtime_seconds"] = elapsed
             algorithm = state.get("algorithm") or {}
             if isinstance(algorithm, dict):
@@ -547,11 +637,22 @@ class EasyMSAClient:
                 self._endpoint(job.jobId) + "/results/summary",
                 params={"token": job.token, "stage": stage},
             )
-            result["summary"] = _summary(_json(summary))
+            result["summary"] = _alignment_summary(_json(summary))
             result.update(
-                self.download_alignment(job, directory, stage, decompress_fasta, saved=saved),
+                self.download_alignment(
+                    job,
+                    directory,
+                    stage,
+                    decompress_fasta,
+                    saved=saved,
+                    summary=result.get("summary"),
+                ),
                 status="completed",
             )
+            # Leave the previous handle intact when a completed download fails verification.
+            if expiry_changed or saved.get("completed_runtime_seconds") != elapsed:
+                saved["completed_runtime_seconds"] = elapsed
+                write_json(handle, saved)
             return write_bundle(directory, saved.get("provenance") or {}, result)
         except CloudError as exc:
             return {

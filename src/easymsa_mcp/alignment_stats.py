@@ -3,15 +3,25 @@
 from __future__ import annotations
 
 import math
+import os
 import re
 import statistics
 from array import array
 from functools import cache
 from pathlib import Path
 
+from .bundle import JOB_FILE
 from .config import atomic_path
 from .fasta_stream import Record, read_fasta, write_fasta
 from .models import AlignmentSummary
+from .output_paths import (
+    MANAGED_OUTPUTS,
+    RUN_LOCK,
+    STAGE_PREFIXES,
+    SUBMIT_LOCK,
+    check_new_file,
+    reserve_output,
+)
 from .qc_router import GAPS, NT, _numpy
 
 _NORMALIZE = bytes.maketrans(b"abcdefghijklmnopqrstuvwxyz.", b"ABCDEFGHIJKLMNOPQRSTUVWXYZ-")
@@ -378,73 +388,89 @@ def extract_subalignment(
     reference_id: str | None = None,
     ref_start: int | None = None,
     ref_end: int | None = None,
+    overwrite: bool = False,
 ) -> dict:
-    """Select IDs or an ID regex and 1-based inclusive columns or ungapped reference coordinates."""
+    """Select IDs or an ID regex and 1-based inclusive columns or ungapped reference coordinates.
+
+    Use overwrite=True to replace an ordinary file. Managed run artifacts are protected.
+    """
     target = Path(output_path).expanduser().absolute()
-    if target.is_dir():
-        raise ValueError(
-            f"Output path '{target}' is a directory; provide an output file path such as "
-            f"'{target / 'slice.fasta'}'."
-        )
-    if target.resolve() == Path(input_path).expanduser().resolve():
-        raise ValueError("Use a different output path to preserve the input.")
-    if sequence_ids is not None and id_regex is not None:
-        raise ValueError("Choose sequence_ids or id_regex.")
-    wanted = set(sequence_ids) if sequence_ids is not None else None
-    try:
-        pattern = re.compile(id_regex) if id_regex is not None else None
-    except re.error as exc:
-        raise ValueError(f"Invalid id_regex: {exc}") from exc
-    if any(v is not None for v in (reference_id, ref_start, ref_end)):
-        if start_col is not None or end_col is not None:
-            raise ValueError("Column and reference coordinates cannot be combined.")
-        if (
-            not reference_id
-            or ref_start is None
-            or ref_end is None
-            or not 1 <= ref_start <= ref_end
+    with reserve_output(target):
+        if target.is_dir():
+            raise ValueError(
+                f"Output path '{target}' is a directory; provide an output file path such as "
+                f"'{target / 'slice.fasta'}'."
+            )
+        name = os.path.normcase(target.name)
+        if (name in MANAGED_OUTPUTS or name.startswith(STAGE_PREFIXES)) and any(
+            (target.parent / marker).exists()
+            for marker in ("alignment_report.json", JOB_FILE, RUN_LOCK, SUBMIT_LOCK)
         ):
             raise ValueError(
-                "Provide reference_id and a positive inclusive ref_start to ref_end interval."
+                f"Refusing to overwrite managed run artifact '{target}'. "
+                f"Write the slice to a separate file such as '{target.parent / 'slice.fasta'}'."
             )
-        start_col, end_col = _reference_bounds(input_path, reference_id, ref_start, ref_end)
-    first = 1 if start_col is None else start_col
-    last = end_col
-    preview = []
-    count = 0
-    missing = wanted.copy() if wanted is not None else set()
+        if not overwrite:
+            check_new_file(target)
+        if target.resolve() == Path(input_path).expanduser().resolve():
+            raise ValueError("Use a different output path to preserve the input.")
+        if sequence_ids is not None and id_regex is not None:
+            raise ValueError("Choose sequence_ids or id_regex.")
+        wanted = set(sequence_ids) if sequence_ids is not None else None
+        try:
+            pattern = re.compile(id_regex) if id_regex is not None else None
+        except re.error as exc:
+            raise ValueError(f"Invalid id_regex: {exc}") from exc
+        if any(v is not None for v in (reference_id, ref_start, ref_end)):
+            if start_col is not None or end_col is not None:
+                raise ValueError("Column and reference coordinates cannot be combined.")
+            if (
+                not reference_id
+                or ref_start is None
+                or ref_end is None
+                or not 1 <= ref_start <= ref_end
+            ):
+                raise ValueError(
+                    "Provide reference_id and a positive inclusive ref_start to ref_end interval."
+                )
+            start_col, end_col = _reference_bounds(input_path, reference_id, ref_start, ref_end)
+        first = 1 if start_col is None else start_col
+        last = end_col
+        preview = []
+        count = 0
+        missing = wanted.copy() if wanted is not None else set()
 
-    def selected():
-        nonlocal last, count
-        for row in _uniform_rows(input_path):
-            if last is None:
-                last = len(row.sequence)
-            if not 1 <= first <= last <= len(row.sequence):
-                raise ValueError("Column interval is outside the alignment.")
-            if wanted is not None and row.id not in wanted:
-                continue
-            if pattern is not None and not pattern.search(row.id):
-                continue
-            missing.discard(row.id)
-            count += 1
-            seq = row.sequence[first - 1 : last]
-            if count <= 25 and len(seq) <= 120:
-                preview.append(f">{row.id[:128]}\n{seq}\n")
-            yield Record(row.header, seq)
-        if not count:
-            raise ValueError("No matching sequence IDs.")
-        if missing:
-            raise ValueError(f"{len(missing)} requested sequence IDs were not found.")
+        def selected():
+            nonlocal last, count
+            for row in _uniform_rows(input_path):
+                if last is None:
+                    last = len(row.sequence)
+                if not 1 <= first <= last <= len(row.sequence):
+                    raise ValueError("Column interval is outside the alignment.")
+                if wanted is not None and row.id not in wanted:
+                    continue
+                if pattern is not None and not pattern.search(row.id):
+                    continue
+                missing.discard(row.id)
+                count += 1
+                seq = row.sequence[first - 1 : last]
+                if count <= 25 and len(seq) <= 120:
+                    preview.append(f">{row.id[:128]}\n{seq}\n")
+                yield Record(row.header, seq)
+            if not count:
+                raise ValueError("No matching sequence IDs.")
+            if missing:
+                raise ValueError(f"{len(missing)} requested sequence IDs were not found.")
 
-    with atomic_path(target) as stage:
-        write_fasta(stage, selected())
-    result = {
-        "output_path": str(target),
-        "sequence_count": count,
-        "alignment_length": last - first + 1,
-        "start_col": first,
-        "end_col": last,
-    }
-    if count <= 25 and last - first + 1 <= 120:
-        result["preview"] = "".join(preview)
-    return result
+        with atomic_path(target) as stage:
+            write_fasta(stage, selected())
+        result = {
+            "output_path": str(target),
+            "sequence_count": count,
+            "alignment_length": last - first + 1,
+            "start_col": first,
+            "end_col": last,
+        }
+        if count <= 25 and last - first + 1 <= 120:
+            result["preview"] = "".join(preview)
+        return result

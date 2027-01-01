@@ -51,7 +51,7 @@ def alignment_dimensions(summary: dict) -> tuple[int | None, int | None, float |
         nested = summary
     aln = nested.get("alignment")
     if not isinstance(aln, dict):
-        aln = nested if "sequenceCount" in nested else summary
+        aln = nested if "sequenceCount" in nested or "alignmentLength" in nested else summary
     rows = summary.get("sequence_count", aln.get("sequenceCount"))
     width = summary.get("alignment_length", aln.get("alignmentLength"))
     fraction = summary.get("overall_gap_fraction")
@@ -85,12 +85,19 @@ def _methods(report: dict) -> str:
         or re.search(r"\b(bearer|token)\b", method, re.IGNORECASE)
     ):
         method = "an unspecified method"
+    if report["provenance"].get("requested_method") == "auto" and report["method"] != "auto":
+        method += " (requested: auto)"
     stage = report.get("stage", "final")
     text = f"EasyMSA-MCP {__version__} used {method} on the {report['backend']} backend"
     if type(count) is int:
         text += f" with {count} input records"
-    if report.get("initial_path"):
-        text += " followed by ReAlign-N refinement"
+    realign = report.get("realignment") or {}
+    if stage != "initial" and (report.get("initial_path") or realign.get("status") == "completed"):
+        version = realign.get("version")
+        if isinstance(version, str) and re.fullmatch(r"[\w.+/-]{1,64}", version):
+            text += f" followed by ReAlign-N ({version}) refinement"
+        else:
+            text += " followed by ReAlign-N refinement"
     text += f". The {stage} alignment"
     if rows is not None and width is not None:
         text += f" contained {rows} rows and {width} columns."
@@ -189,5 +196,6 @@ def write_bundle(directory: Path, metadata: dict, result: dict) -> dict:
     return {
         **result,
         "runtime_seconds": report["runtime_seconds"],
+        "report_generated_at": report["report_generated_at"],
         **{k: str(v) for k, v in paths.items()},
     }

@@ -152,6 +152,9 @@ def _parser():
             sub.add_argument("--wait-seconds", type=float, default=30)
             sub.add_argument("--stage", choices=get_args(Stage), default="final")
         if name == "slice":
+            sub.add_argument(
+                "--overwrite", action="store_true", help="Replace an ordinary output file"
+            )
             sub.add_argument("--sequence-ids", nargs="+")
             sub.add_argument("--id-regex")
             sub.add_argument("--reference-id")

@@ -202,7 +202,7 @@ def test_complete_job_contract(tmp_path, cloud, fasta, monkeypatch):
             )
         assert request.url.params["stage"] == "final"
         if route.endswith("/results/summary"):
-            return httpx.Response(200, json={"sequenceCount": 2})
+            return httpx.Response(200, json={"sequenceCount": 2, "alignmentLength": 4})
         assert route.endswith("/download/alignment/gz")
         return httpx.Response(200, content=gzip.compress(ALIGNED))
 
@@ -247,7 +247,7 @@ def test_resume_and_preprocessing_warnings(tmp_path, cloud, stage):
             return httpx.Response(200, json={"warnings": 1, "sequences": ["A" * 50000]})
         assert request.url.params["stage"] == stage
         if route.endswith("/summary"):
-            return httpx.Response(200, json={"length": 4})
+            return httpx.Response(200, json={"sequenceCount": 2, "alignmentLength": 4})
         return httpx.Response(200, content=gzip.compress(ALIGNED))
 
     cloud(handler)

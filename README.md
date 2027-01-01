@@ -2,7 +2,7 @@
 
 <!-- mcp-name: cn.easymsa/easymsa-mcp -->
 
-Inspect, prepare, align, refine and audit homologous FASTA files through eight MCP tools, a command-line interface or a [portable agent skill](./skills/multiple-sequence-alignment/SKILL.md). Large sequences stay in files. Tools return bounded QC summaries, artifact paths and private viewer links.
+Inspect, prepare, align, refine and audit homologous FASTA files through eight MCP tools, a command-line interface or a [portable agent skill](https://github.com/malabz/easymsa-mcp/blob/main/skills/multiple-sequence-alignment/SKILL.md). Large sequences stay in files. Tools return bounded QC summaries, artifact paths and private viewer links.
 
 **You choose the execution backend once.** The local package can inspect and prepare files before you choose. Subsequent `auto` runs reuse your choice. For a private run, `--privacy local_only` works even before you set a default.
 
@@ -11,28 +11,26 @@ Inspect, prepare, align, refine and audit homologous FASTA files through eight M
 | `easymsa_cloud` | Uploads nucleotide or protein FASTA to [EasyMSA](https://easymsa.cn/) (`https://api.easymsa.cn`). Returns an interactive viewer link and downloads results | Public or approved DNA/RNA cohorts (HAlign, FMAlign2, minipoa, MAFFT, ReAlign-N) and protein cohorts ([SuperMUSCLE](https://github.com/pinglu-zhang/SuperMUSCLE)) without local installation |
 | `local` | Invokes an installed executable on the server machine without uploading sequences | Confidential data, offline analysis, or specialist local tools (SuperMUSCLE, MAFFT, MUSCLE 5, Clustal Omega) |
 
-## Quick start from this checkout
+## Quick start
 
-Python 3.10+ is required. MCP 1.x provides compatibility on Python 3.10. The server also supports the MCP 2.x SDK on compatible Python releases.
-
-EasyMSA ships as a pure-Python `py3-none-any` wheel. On mainstream 64-bit Linux, macOS and Windows installations with Python 3.10–3.14 (3.11+ on Windows ARM64), pip and uv request NumPy automatically for its prebuilt wheels. NumPy accelerates strand checks and processes aligned FASTA in bounded `uint8` chunks. Other platforms and Python 3.15+ skip the automatic dependency. The standard-library engine runs without a compiler when NumPy is unavailable or `EASYMSA_DISABLE_NUMPY=1` is set. The `easymsa-mcp[fast]` extra explicitly requests NumPy on any platform.
+With Python 3.10 or later, inspect the bundled demo from PyPI.
 
 ```sh
-python -m pip install -e ".[dev]"
+uvx easymsa-mcp inspect --demo --json
+# or install into an environment:
+python -m pip install easymsa-mcp
 easymsa-mcp inspect --demo --json
-easymsa-mcp config --json
 ```
 
-The demo has 12 synthetic DNA records, with lengths from 317 to 325 bases. Inspection needs no aligner and makes no network request. For a standalone check with no third-party packages, run `python skills/multiple-sequence-alignment/scripts/fasta_qc.py --demo --json`.
-
-From a local checkout with uv, use `uvx --from . easymsa-mcp inspect --demo --json`. With the published package, use `uvx easymsa-mcp inspect --demo --json`. If PyPI or your mirror does not yet have the package, run directly from GitHub or install it with pip.
+To try unreleased changes from `main`, run directly from GitHub.
 
 ```sh
 uvx --from git+https://github.com/malabz/easymsa-mcp easymsa-mcp inspect --demo --json
-python -m pip install "git+https://github.com/malabz/easymsa-mcp.git"
 ```
 
-For an MCP server, omit `inspect --demo --json` from the GitHub command. After a pip installation, you can also configure the absolute path to the installed `easymsa-mcp` executable.
+The demo contains 12 synthetic DNA records ranging from 317 to 325 bases. Inspection runs locally without an aligner or a network request. For a standalone check, download [fasta_qc.py](https://github.com/malabz/easymsa-mcp/blob/main/skills/multiple-sequence-alignment/scripts/fasta_qc.py) and run `python -I -S fasta_qc.py --demo --json`. The script includes the demo.
+
+For an MCP server, omit `inspect --demo --json`. After a pip installation, you can also configure the absolute path to the installed `easymsa-mcp` executable.
 
 ## First use and privacy
 
@@ -60,7 +58,7 @@ Run `uvx easymsa-mcp` for full local-file streaming, local aligners and cloud su
 
 | Client | Add the server |
 | --- | --- |
-| [Antigravity](https://antigravity.google/docs/mcp/) | Merge [mcp_config.json](./mcp_config.json) through Manage MCP Servers → View raw config |
+| [Antigravity](https://antigravity.google/docs/mcp/) | Merge [mcp_config.json](https://github.com/malabz/easymsa-mcp/blob/main/mcp_config.json) through Manage MCP Servers → View raw config |
 | [Claude Desktop](https://modelcontextprotocol.io/docs/develop/connect-local-servers) | In Settings → Developer → Edit Config, merge the JSON below into `claude_desktop_config.json` and restart |
 | [Cursor](https://cursor.com/docs/context/mcp) | Merge the JSON into the project's `.cursor/mcp.json` |
 | [Claude Code](https://code.claude.com/docs/en/mcp) | `claude mcp add --transport stdio easymsa -- uvx easymsa-mcp` |
@@ -87,7 +85,7 @@ Run `npx skills add malabz/easymsa-mcp` interactively. For a non-interactive Cod
 npx --yes skills add malabz/easymsa-mcp --agent codex -y
 ```
 
-For an offline checkout copy [the complete skill directory](./skills/multiple-sequence-alignment/) to your agent's skills folder. The [usage guide](./skills/multiple-sequence-alignment/usage-guide.md) includes example prompts and a standalone inspector. Skill installation alone does not install aligner binaries.
+For an offline checkout copy [the complete skill directory](https://github.com/malabz/easymsa-mcp/tree/main/skills/multiple-sequence-alignment) to your agent's skills folder. The [usage guide](https://github.com/malabz/easymsa-mcp/blob/main/skills/multiple-sequence-alignment/usage-guide.md) includes example prompts and a standalone inspector. Skill installation alone does not install aligner binaries.
 
 ## CLI workflow
 
@@ -103,9 +101,11 @@ easymsa-mcp slice run-01/aligned.fasta --reference-id sample1 --ref-start 10 --r
 easymsa-mcp refine run-01/aligned.fasta -o refined-01 --realign-pattern local_then_global
 ```
 
+Write slices to a separate file. Use `slice --overwrite` (MCP `overwrite=True`) to replace an ordinary file. The command always protects managed run artifacts.
+
 Use `--no-wait` to return after cloud acceptance. A process exit code of 0 includes accepted or pending jobs. Check `status` in JSON for completion. Exit 2 indicates a missing preference or command-line usage error, and exit 1 indicates a failed operation. Use `-v` or `--verbose` for full diagnostics in human output. Each command has `--help`.
 
-Standalone cloud refinement requires 2–2,000 equal-width rows with unique IDs, at most 30,000 columns and at most 1,000,000 cells. Each row needs a residue. Only `ACGTU-` is allowed, without mixing T and U. See the [HTTP protocol](./skills/multiple-sequence-alignment/references/easymsa-cloud-protocol.md) for full request fields, stages and diagnostic states.
+Standalone cloud refinement requires 2–2,000 equal-width rows with unique IDs, at most 30,000 columns and at most 1,000,000 cells. Each row needs a residue. Only `ACGTU-` is allowed, without mixing T and U. See the [HTTP protocol](https://github.com/malabz/easymsa-mcp/blob/main/skills/multiple-sequence-alignment/references/easymsa-cloud-protocol.md) for full request fields, stages and diagnostic states.
 
 ### Prepare a copy before alignment
 
@@ -117,11 +117,11 @@ easymsa-mcp prepare cohort.fa -o oriented.fa --reverse-complement-ids sample2 sa
 easymsa-mcp prepare cohort.fa -o checked.fa --auto-reverse-complement --id-map-path changes.json
 ```
 
-By default, preparation removes terminal `*` markers, drops empty or all-gap rows and gives repeated IDs unique suffixes such as `.2` and `.3`. Descriptions are preserved. Disable individual changes with `--no-strip-terminal-stops`, `--no-drop-empty` or `--no-deduplicate-ids`. Use `--strip-gaps` only when you want unaligned sequences. An internal stop reports the ID and 1-based ungapped position. `--allow-internal-stops` retains it for review. Cloud SuperMUSCLE rejects any remaining `*`.
+By default, preparation removes terminal `*` markers, drops empty or all-gap rows and gives repeated IDs unique suffixes such as `.2` and `.3`. Descriptions are preserved. Disable individual changes with `--no-strip-terminal-stops`, `--no-drop-empty` or `--no-deduplicate-ids`. Use `--strip-gaps` only when you want unaligned sequences. An internal stop reports the ID and 1-based ungapped position. `--allow-internal-stops` retains it for review. Both local and cloud alignment reject any remaining `*` in protein input.
 
 For nucleotides, pass confirmed original IDs or set `reverse_complement_ids="auto"` to check **every** row against the first informative reference using the inspector's 7-mer rule. Verify the reference orientation first. Changes produce `<output>.map.json` with a summary and one entry per modified record. An explicit `--id-map-path` writes the map even if nothing changed.
 
-Preparation protects both the FASTA and its provenance map by default. Use `--overwrite` (MCP `overwrite=True`) for intentional replacement. If the new preparation needs no map, it removes the previous default map after writing the FASTA. Check `warnings` if fewer than two records remain.
+Preparation protects both the FASTA and its provenance map by default. Use `--overwrite` (MCP `overwrite=True`) for intentional replacement. After a successful overwrite, preparation removes the previous default map if no map is needed or you selected a different `--id-map-path`. Check `warnings` if fewer than two records remain.
 
 ### Local algorithm options
 
@@ -134,7 +134,7 @@ easymsa-mcp align clean.faa.gz -o pair-run --backend local --method mafft --algo
 
 In `run_msa`, use `backend="local"`, `method="supermuscle"` and `algorithm_params={"gpu": true, "gpu_device": 1, "mode": "super5"}`. A device index alone enables the GPU. Omit both GPU options for CPU execution. The cloud accepts SuperMUSCLE `mode` and `thread` only.
 
-Local SuperMUSCLE (`muscle5` is an alias) and MUSCLE accept `auto`, `align` and `super5`. The automatic cutoffs are 500 and 1,000 rows respectively. MAFFT accepts `auto`, `fast`, `localpair` and `globalpair` with optional `maxiterate` and `reorder`. Every local alignment method accepts a positive `thread` in `algorithm_params`. Explicit `--threads` takes precedence. See the [algorithm guide](./skills/multiple-sequence-alignment/references/algorithm-selection.md) for the defaults.
+Local SuperMUSCLE (`muscle5` is an alias) and MUSCLE accept `auto`, `align` and `super5`. The automatic cutoffs are 500 and 1,000 rows respectively. MAFFT accepts `auto`, `fast`, `localpair` and `globalpair` with optional `maxiterate` and `reorder`. Every local alignment method accepts a positive `thread` in `algorithm_params`. Explicit `--threads` takes precedence. See the [algorithm guide](https://github.com/malabz/easymsa-mcp/blob/main/skills/multiple-sequence-alignment/references/algorithm-selection.md) for the defaults.
 
 ## Tool reference
 
@@ -151,15 +151,15 @@ Local SuperMUSCLE (`muscle5` is an alias) and MUSCLE accept `auto`, `align` and 
 
 ## Architecture and outputs
 
-- The reader streams one record at a time from FASTA, gzip, xz, bzip2, ZIP and tar archives. QC uses a temporary SQLite index for exact ID and length statistics and bounded 7-mer comparisons for strand and similarity hints. See [algorithm selection](./skills/multiple-sequence-alignment/references/algorithm-selection.md) for sampling limits.
+- The reader streams one record at a time from FASTA, gzip, xz, bzip2, ZIP and tar archives. QC uses a temporary SQLite index for exact ID and length statistics and bounded 7-mer comparisons for strand and similarity hints. See [algorithm selection](https://github.com/malabz/easymsa-mcp/blob/main/skills/multiple-sequence-alignment/references/algorithm-selection.md) for sampling limits.
 - Cloud uploads automatically gzip plain inputs larger than 32 KiB. Temporary gzip files use the output directory's disk. The client writes `easymsa_job.json` immediately after HTTP 202. A wait timeout leaves the job resumable. Use `status` for an existing job. The worker ceiling is 1,800 seconds and cloud retention is seven days.
 - Local tools run without a shell in a temporary directory. The runner restores full headers and verifies every ungapped sequence before publishing output.
 - The two-pass audit stores column counts and per-row rates. It reports `per_sequence_mismatch_summary` and uses the median and median absolute deviation (MAD) to flag unusual rows, with separate nucleotide and protein thresholds. All-gap columns are omitted from conservation and entropy means. ID filtering preserves file order. Only slices of at most 25 rows and 120 columns include an inline preview.
-- Completed jobs produce `aligned.fasta`, plus `aligned.fasta.gz` for cloud runs. Downloads also keep stage copies such as `aligned.initial.fasta` and `aligned.refined.fasta` with their gzip files. Use `--no-decompress-fasta` for gzip only. In audit mode the client verifies ungapped sequences against the unchanged local input before publishing a download. Check `input_verification` for skipped checks.
+- Completed jobs produce `aligned.fasta`, plus `aligned.fasta.gz` for cloud runs. Downloads also keep stage copies such as `aligned.initial.fasta` and `aligned.refined.fasta` with their gzip files. With `--no-decompress-fasta`, the latest result is gzip only. Earlier stage copies remain available. Every download must have unique IDs, nonempty rows with residues, a common width and dimensions matching the available summary. In audit mode the client also checks each ID and its ungapped residues against the unchanged local input. Check `input_verification` for the outcome of that comparison.
 - Each run writes `alignment_report.json` with SHA-256 hashes, provenance, runtime and a separate UTC report timestamp. The final methods paragraph of `report.md` excludes private links. Keep the rest of the report private.
-- `reproduce.sh` checks the original input SHA-256 before execution or upload and uses a separate replay directory by default. Running a cloud replay submits a new job. For an imported handle without input provenance it resumes the original job.
+- `reproduce.sh` checks the original input SHA-256 before execution or upload and uses a separate replay directory by default. Local replays use `--privacy local_only` even without a saved backend. Running a cloud replay submits a new job. For an imported handle without input provenance it resumes the original job.
 
-Read [the architecture](./docs/ARCHITECTURE.md) for measurement definitions and [troubleshooting](./skills/multiple-sequence-alignment/references/troubleshooting.md) for common failures.
+Read [the architecture](https://github.com/malabz/easymsa-mcp/blob/main/docs/ARCHITECTURE.md) for measurement definitions and [troubleshooting](https://github.com/malabz/easymsa-mcp/blob/main/skills/multiple-sequence-alignment/references/troubleshooting.md) for common failures.
 
 ## Configuration
 
@@ -178,6 +178,17 @@ Install local programs independently, for example `conda install -c malab -c con
 
 ## Development and citation
 
-Run `pytest -v` after installing the dev extra. HTTP tests use `httpx.MockTransport` and local tests launch Python fixture programs. Run `python tools/sync_skill.py` after editing shared QC or the demo, then `python tools/sync_skill.py --check` to verify the portable copy.
+From a local checkout, install the development dependencies and run the tests.
 
-Cite **EasyMSA Team. EasyMSA MCP, version 0.1.0.** [Source repository](https://github.com/malabz/easymsa-mcp). Include the actual aligner, analysis parameters, version and [EasyMSA service](https://easymsa.cn/) when applicable. The wrapper and skill are [MIT licensed](./LICENSE). External programs retain their own licenses.
+```sh
+python -m pip install -e ".[dev]"
+pytest -v
+```
+
+MCP 1.x provides compatibility on Python 3.10. The server also supports the MCP 2.x SDK on compatible Python releases.
+
+EasyMSA ships as a pure-Python `py3-none-any` wheel. On mainstream 64-bit Linux, macOS and Windows installations with Python 3.10–3.14 (3.11+ on Windows ARM64), pip and uv request NumPy automatically for its prebuilt wheels. NumPy accelerates strand checks and processes aligned FASTA in bounded `uint8` chunks. Other platforms and Python 3.15+ skip the automatic dependency. The standard-library engine runs without a compiler when NumPy is unavailable or `EASYMSA_DISABLE_NUMPY=1` is set. The `easymsa-mcp[fast]` extra explicitly requests NumPy on any platform.
+
+HTTP tests use `httpx.MockTransport` and local tests launch Python fixture programs. Run `python tools/sync_skill.py` after editing shared QC or the demo, then `python tools/sync_skill.py --check` to verify the portable copy.
+
+Cite **EasyMSA Team. EasyMSA MCP, version 0.1.1.** [Source repository](https://github.com/malabz/easymsa-mcp). Include the actual aligner, analysis parameters, version and [EasyMSA service](https://easymsa.cn/) when applicable. The wrapper and skill are [MIT licensed](https://github.com/malabz/easymsa-mcp/blob/main/LICENSE). External programs retain their own licenses.
