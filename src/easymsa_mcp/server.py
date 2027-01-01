@@ -50,6 +50,7 @@ mcp = create_server()
 (
     configure_backend_preference,
     inspect_fasta,
+    prepare_fasta,
     run_msa,
     get_msa_job,
     refine_alignment,

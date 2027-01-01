@@ -1,19 +1,29 @@
 # Using the multiple sequence alignment skill
 
-This skill helps an agent inspect homologous FASTA records, choose an aligner, track an EasyMSA job and check the resulting alignment. It can also audit an existing alignment or cut out a short region by coordinates.
+This skill helps an agent inspect and prepare homologous FASTA records, choose an aligner, track an EasyMSA job and check the resulting alignment. It can also audit an existing alignment or cut out a short region by coordinates.
 
 ## What you need
 
 | Task | Prerequisite |
 | --- | --- |
 | Inspect data or remember a default using the skill alone | Python 3.10+ and the complete skill folder |
-| Run all seven tools | A local `easymsa-mcp` installation or an MCP client configured to launch it |
-| Align nucleotide data on EasyMSA | Network access to the configured deployment and permission to upload the data |
+| Run all eight tools | A local `easymsa-mcp` installation or an MCP client configured to launch it |
+| Align DNA, RNA or protein data on EasyMSA | Network access to the configured deployment and permission to upload the data |
 | Align locally | A compatible binary on PATH or an absolute executable path configured for the MCP process |
-| Align proteins | Local MAFFT, MUSCLE 5 or Clustal Omega |
+| Align proteins | Cloud SuperMUSCLE or local SuperMUSCLE, MAFFT, MUSCLE 5 or Clustal Omega |
 | Refine locally | ReAlign-N and its MAFFT dependency |
 
 Install from the repository with `npx skills add malabz/easymsa-mcp` when it is available. For a local checkout, copy the entire `multiple-sequence-alignment` directory into the agent's skills folder. Preserve the relative paths to the script, references and demo. Installing the skill alone supplies inspection and workflow instructions. It does not install the server or aligner binaries.
+
+### Connect your client
+
+Run `uvx easymsa-mcp` over stdio for full local-file streaming, preparation and hybrid workflows. Pass paths that the local process can read. For pasted FASTA and lightweight cloud jobs, the zero-install remote Streamable HTTP endpoint accepts this client configuration.
+
+```json
+{"mcpServers": {"easymsa-cloud": {"url": "https://api.easymsa.cn/mcp"}}}
+```
+
+Use the hosted service only for data approved for transfer. The production HTTP API is `https://api.easymsa.cn` and the browser viewer runs at `https://easymsa.cn`.
 
 ## Try the local inspector
 
@@ -27,17 +37,43 @@ python scripts/fasta_qc.py --input data/cohort.fasta.gz --json
 
 Expect twelve DNA records with nonuniform lengths in the demo. The script uses only the Python standard library. It never submits data.
 
+## Prepare the input locally
+
+Use `prepare_fasta` or the installed CLI before choosing a backend. It leaves the original intact. By default it removes terminal `*` even before trailing gaps, assigns unique IDs to repeats and drops empty or all-gap records. It preserves descriptions. Internal stops report a 1-based ungapped position. Investigate these before cloud alignment.
+
+```sh
+easymsa-mcp prepare family.faa -o clean.faa.gz --json
+easymsa-mcp prepare cohort.fa -o oriented.fa --reverse-complement-ids sample2 sample8
+easymsa-mcp inspect oriented.fa --json
+```
+
+For confirmed nucleotide corrections, provide original IDs. To check all rows against a trusted first informative reference use `--auto-reverse-complement` or `reverse_complement_ids="auto"`. The inspector only samples pairs. The preparation tool applies the same 7-mer test across the entire file. Use `--strip-gaps` for unaligned output. Keep the generated `.map.json` file with the prepared FASTA. Request `--id-map-path audit.json` for a map even when no records change.
+
 ## Choose the default once
 
-The first alignment or refinement requires a choice between `easymsa_cloud` and `local`. The cloud option uploads nucleotide data and provides an interactive viewer. Local mode runs installed tools offline. Protein inputs stay local regardless of the default.
+The first alignment or refinement requires a choice between `easymsa_cloud` and `local`. The cloud option uploads nucleotide or protein data and provides an interactive viewer. Cloud protein jobs use SuperMUSCLE. Local mode runs installed tools offline.
 
 If you choose local, save that answer with `python scripts/fasta_qc.py --set-default-backend local`. For cloud, use `--set-default-backend easymsa_cloud` instead. The script, CLI and MCP read the same config. Future `auto` calls use it without another question. Set `EASYMSA_CONFIG_PATH` when clients use separate home directories and need the same file. A valid `EASYMSA_DEFAULT_BACKEND` overrides that file.
 
 A single-run override leaves the saved preference unchanged. For confidential data, request `privacy="local_only"`. No automatic fallback sends local work to the cloud.
 
+## Run local SuperMUSCLE
+
+For [SuperMUSCLE](https://github.com/pinglu-zhang/SuperMUSCLE) with NVIDIA GPU support, enable `--gpu` and optionally name a zero-based device. The installed executable must be on PATH or configured through `EASYMSA_SUPERMUSCLE_BIN`.
+
+```sh
+easymsa-mcp align clean.faa.gz -o family-run --backend local --method supermuscle --gpu --gpu-device 0
+easymsa-mcp summarize family-run/aligned.fasta --json
+```
+
+For MCP use `run_msa` with `backend="local"`, `method="supermuscle"` and `algorithm_params={"gpu": true, "gpu_device": 0}`. To force a strategy add `"mode": "align"` or `"mode": "super5"`. Auto uses `-align` through 500 rows and `-super5` above 500. Leave GPU settings out of cloud requests.
+
+Read `per_sequence_mismatch_summary` alongside gap rates. Outlier detection compares rows using the cohort median and median absolute deviation (MAD). A divergent family can have high typical mismatch. Inspect flagged rows before excluding them.
+
 ## Example prompts
 
 - “Inspect the FASTA at this path. Report strand warnings, length variation and duplicate IDs. Stop after inspection.”
+- “Prepare a new protein FASTA with unique IDs and terminal stops removed. Keep the ID map and report any internal stops.”
 - “Align these homologous rRNA sequences using my saved choice. Give me the report and, for a cloud job, the private viewer link.”
 - “Use local mode just for this protein family. Flag high-mismatch rows and retain the complete alignment.”
 - “Resume the job in my run directory. Download the final stage and tell me if refinement succeeded.”

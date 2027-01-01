@@ -34,7 +34,9 @@ Send the following fields for `/api/jobs`. The client provides defaults and JSON
 
 For example, the MAFFT parameters `{"mode":"localpair","maxiterate":1000,"thread":2}` select an explicit mode. Use `auto` with an empty object to leave planning to the backend. Thread limits depend on deployment. Anonymous job names avoid leaking study details.
 
-Plain files larger than 32 KiB (32,768 bytes) are streamed to a temporary gzip before upload. Plain smaller files are sent directly. Existing gzip input passes through. The client reads XZ, bzip2 and supported ZIP/tar members and streams normalized FASTA into a single gzip file. It sends one multipart file per job. The source is unchanged.
+The client reserves the job directory and uses it as `scratch_dir` for temporary gzip uploads. Plain files larger than 32 KiB (32,768 bytes) are compressed on that disk. Plain files up to 32 KiB and existing gzip FASTA pass through. The client reads XZ, bzip2 and supported ZIP/tar members and streams normalized FASTA into a single gzip file. It sends one multipart file per job. The source is unchanged.
+
+Use `prepare_fasta` locally to remove terminal stop markers before submitting proteins. The `gpu` and `gpu_device` parameters apply only to local SuperMUSCLE. Omit both from the multipart form.
 
 Standalone `/api/realign/jobs` accepts just `input_file`, `job_name` and `realign_pattern`. Validate the complete alignment before transfer.
 

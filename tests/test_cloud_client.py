@@ -8,6 +8,7 @@ from urllib.parse import quote
 import httpx
 import pytest
 
+from easymsa_mcp import cloud_client
 from easymsa_mcp.cloud_client import EasyMSAClient, validate_realign_input
 from easymsa_mcp.server import get_msa_job, refine_alignment, run_msa
 
@@ -97,6 +98,13 @@ def test_cloud_protein_supermuscle_lifecycle(tmp_path, fasta, cloud):
     assert bad["status"] == "error" and "stop markers" in bad["message"].lower()
 
 
+@pytest.mark.parametrize("params", [{"gpu": True}, {"gpu_device": 0}])
+def test_cloud_protein_rejects_local_gpu_options(tmp_path, fasta, cloud, params):
+    cloud(lambda request: pytest.fail("GPU parameters must not reach the cloud"))
+    result = run_msa(fasta("MEL", "MFK"), str(tmp_path), algorithm_params=params)
+    assert result["status"] == "error" and "gpu" in result["message"]
+
+
 @pytest.mark.parametrize(
     "algorithm,params",
     [
@@ -147,6 +155,13 @@ def test_complete_job_contract(tmp_path, cloud, fasta, monkeypatch):
     monkeypatch.setenv("EASYMSA_FRONTEND_BASE_URL", "https://frontend.example.org/")
     input_path = fasta("ACGT" * 5000, "AAGC" * 5000)
     directory = tmp_path / "results"
+    original_upload = cloud_client.upload_stream
+
+    def check_scratch(path, *, scratch_dir):
+        assert scratch_dir == directory and (directory / ".easymsa-submit.lock").exists()
+        return original_upload(path, scratch_dir=scratch_dir)
+
+    monkeypatch.setattr(cloud_client, "upload_stream", check_scratch)
     handle = directory / "easymsa_job.json"
     states = iter(["queued", "aligning", "completed"])
     seen = []

@@ -26,6 +26,47 @@ Strictness = Literal["strict", "normal", "lenient"]
 PATTERNS = {"local_then_global": "1", "global_then_local": "2"}
 
 
+def validate_algorithm_params(method: str, params: dict, *, local: bool) -> None:
+    """Check method-specific JSON values without coercing strings or booleans."""
+    supported = {"thread"}
+    modes = ()
+    if method == "mafft":
+        supported.update(("mode", "maxiterate", "reorder"))
+        modes = ("auto", "fast", "localpair", "globalpair")
+    elif method in ("supermuscle", "muscle5", "muscle"):
+        supported.add("mode")
+        modes = ("auto", "align", "super5")
+        if local and method != "muscle":
+            supported.update(("gpu", "gpu_device"))
+    elif method == "realign_n":
+        supported.clear()
+
+    unknown = params.keys() - supported
+    if unknown:
+        raise ValueError(
+            f"Unsupported parameters for {method}: {sorted(map(str, unknown))}. "
+            f"Allowed fields are {sorted(supported)}."
+        )
+    if "thread" in params and (type(params["thread"]) is not int or params["thread"] < 1):
+        raise ValueError("thread must be a positive integer.")
+    if "mode" in params and params["mode"] not in modes:
+        raise ValueError(f"Unsupported {method} mode. Choose one of {', '.join(modes)}.")
+    if "maxiterate" in params and (
+        type(params["maxiterate"]) is not int or not 0 <= params["maxiterate"] <= 1000
+    ):
+        raise ValueError("maxiterate must be an integer from 0 through 1000.")
+    if "reorder" in params and not isinstance(params["reorder"], bool):
+        raise ValueError("reorder must be a boolean.")
+    if "gpu" in params and not isinstance(params["gpu"], bool):
+        raise ValueError("gpu must be a boolean.")
+    if "gpu_device" in params:
+        device = params["gpu_device"]
+        if type(device) is not int or device < 0:
+            raise ValueError("gpu_device must be a nonnegative integer.")
+        if params.get("gpu") is False:
+            raise ValueError("gpu_device cannot be set when gpu is False.")
+
+
 class JobCredentials(BaseModel):
     """Minimal accepted response, also used to validate a saved handle."""
 
@@ -49,37 +90,11 @@ class CloudSubmission(BaseModel):
     def validate_fields(self) -> CloudSubmission:
         if ".." in self.job_name or self.job_name == ".":
             raise ValueError("A job name cannot be a path segment or contain consecutive dots.")
-        supported = {"thread"}
-        if self.algorithm == "mafft":
-            supported.update(("mode", "maxiterate", "reorder"))
-        elif self.algorithm == "muscle5":
-            supported.add("mode")
-            if self.realign_enabled or self.preprocess_mode != "audit":
-                raise ValueError(
-                    "Nucleotide filtering and ReAlign-N cannot be used with SuperMUSCLE."
-                )
-        params = self.algorithm_params
-        if params.keys() - supported:
-            raise ValueError(
-                f"Unsupported parameters for {self.algorithm}. Allowed fields are {sorted(supported)}."
-            )
-        if "thread" in params and (type(params["thread"]) is not int or params["thread"] < 1):
-            raise ValueError("thread must be a positive integer.")
-        if "mode" in params:
-            valid_modes = (
-                ("auto", "align", "super5")
-                if self.algorithm == "muscle5"
-                else ("auto", "fast", "localpair", "globalpair")
-            )
-            if params["mode"] not in valid_modes:
-                label = "SuperMUSCLE" if self.algorithm == "muscle5" else "MAFFT"
-                raise ValueError(f"Unsupported {label} mode.")
-        if "maxiterate" in params and (
-            type(params["maxiterate"]) is not int or not 0 <= params["maxiterate"] <= 1000
+        if self.algorithm == "muscle5" and (
+            self.realign_enabled or self.preprocess_mode != "audit"
         ):
-            raise ValueError("maxiterate must be an integer from 0 through 1000.")
-        if "reorder" in params and not isinstance(params["reorder"], bool):
-            raise ValueError("reorder must be a boolean.")
+            raise ValueError("Nucleotide filtering and ReAlign-N cannot be used with SuperMUSCLE.")
+        validate_algorithm_params(self.algorithm, self.algorithm_params, local=False)
         return self
 
 
@@ -118,5 +133,6 @@ class AlignmentSummary(BaseModel):
     mean_normalized_entropy: float | None
     median_normalized_entropy: float | None
     per_sequence_gap_summary: dict[str, float]
+    per_sequence_mismatch_summary: dict[str, float]
     outlier_count: int
     outlier_sequences: list[dict[str, JsonValue]]

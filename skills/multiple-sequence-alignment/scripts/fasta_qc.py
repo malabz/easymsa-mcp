@@ -129,7 +129,9 @@ class Settings:
         default_factory=lambda: os.getenv("EASYMSA_API_BASE_URL", DEFAULT_API_SITE).rstrip("/")
     )
     frontend_base_url: str = field(
-        default_factory=lambda: os.getenv("EASYMSA_FRONTEND_BASE_URL", DEFAULT_FRONTEND_SITE).rstrip("/")
+        default_factory=lambda: os.getenv(
+            "EASYMSA_FRONTEND_BASE_URL", DEFAULT_FRONTEND_SITE
+        ).rstrip("/")
     )
     http_timeout: float = field(default_factory=lambda: _timeout("EASYMSA_HTTP_TIMEOUT", 60))
     local_timeout: float = field(default_factory=lambda: _timeout("EASYMSA_LOCAL_TIMEOUT", 1800))
@@ -252,9 +254,14 @@ def write_fasta(path: str | Path, records: Iterable[Record]) -> None:
 
 
 @contextmanager
-def upload_stream(path: str | Path) -> Iterator[tuple[str, BinaryIO, str]]:
+def upload_stream(
+    path: str | Path, *, scratch_dir: str | Path | None = None
+) -> Iterator[tuple[str, BinaryIO, str]]:
     """Provide a seekable multipart file. Normalize containers unsupported by v1."""
     path = Path(path).expanduser()
+    if scratch_dir is not None:
+        scratch_dir = Path(scratch_dir).expanduser()
+        scratch_dir.mkdir(parents=True, exist_ok=True)
     suffix = path.suffix.lower()
     archive = path.name.lower().endswith((*TAR_SUFFIXES, ".zip", ".bz2", ".xz"))
     if not archive and (suffix == ".gz" or path.stat().st_size <= GZIP_THRESHOLD):
@@ -264,7 +271,7 @@ def upload_stream(path: str | Path) -> Iterator[tuple[str, BinaryIO, str]]:
             else:
                 yield "input.fasta", stream, "text/plain"
         return
-    with tempfile.TemporaryFile() as temp:
+    with tempfile.TemporaryFile(dir=scratch_dir) as temp:
         with gzip.GzipFile(fileobj=temp, mode="wb", mtime=0) as compressed:
             if archive:
                 with io.TextIOWrapper(compressed, encoding="utf-8", newline="\n") as out:
@@ -279,10 +286,49 @@ def upload_stream(path: str | Path) -> Iterator[tuple[str, BinaryIO, str]]:
 NT = frozenset("ACGTURYSWKMBDHVN")
 AA = frozenset("ACDEFGHIKLMNPQRSTVWYBXZJUO*")
 GAPS = frozenset("-.")
-COMPLEMENT = str.maketrans("ACGT", "TGCA")
+DNA_COMPLEMENT = str.maketrans("ACGTRYSWKMBDHVN", "TGCAYRSWMKVHDBN")
+RNA_COMPLEMENT = str.maketrans("ACGURYSWKMBDHVN", "UGCAYRSWMKVHDBN")
 K = 7
 MAX_EXAMPLES = 20
 MAX_PAIRS = 2000
+
+
+class AlphabetDetector:
+    """Accumulate the same file and residue hints for inspection and preparation."""
+
+    def __init__(self, path: str | Path):
+        self.protein_hint = any(suffix.lower() == ".faa" for suffix in Path(path).suffixes)
+        self.letters: set[str] = set()
+        self.has_nt = self.has_aa = False
+
+    def observe(self, bases: str) -> bool:
+        """Record an uppercase, ungapped row and return whether it looks nucleotide."""
+        letters = set(bases)
+        self.letters.update(letters)
+        if not letters:
+            return False
+        if letters <= NT and not self.protein_hint:
+            self.has_nt |= letters <= set("ACGTUN") and bool(letters & set("ACGTU"))
+            return True
+        if letters <= AA:
+            self.has_aa = True
+        return False
+
+    @property
+    def alphabet(self) -> str:
+        if not self.letters:
+            return "empty"
+        if self.letters - AA or (self.has_nt and self.has_aa):
+            return "mixed_or_invalid"
+        if self.has_aa or self.protein_hint:
+            return "protein"
+        if {"T", "U"} <= self.letters:
+            return "mixed_or_invalid"
+        return "rna" if "U" in self.letters else "dna"
+
+
+def reverse_complement(sequence: str, *, rna: bool = False) -> str:
+    return sequence.upper().translate(RNA_COMPLEMENT if rna else DNA_COMPLEMENT)[::-1]
 
 
 def recommend_method(
@@ -342,7 +388,7 @@ def _lengths(db: sqlite3.Connection, n: int, total: int, squares: int) -> dict:
     return result
 
 
-def _kmers(sequence: str, is_nt: bool) -> set[str]:
+def kmers(sequence: str, is_nt: bool) -> set[str]:
     # Bound CPU even for multi-megabase genomes. Use the same windows on each strand.
     if len(sequence) > 32768:
         sequence = sequence[:16384] + "!" * K + sequence[-16384:]
@@ -351,6 +397,26 @@ def _kmers(sequence: str, is_nt: bool) -> set[str]:
     allowed = "ACGT" if is_nt else "ACDEFGHIKLMNPQRSTVWY"
     words = {sequence[i : i + K] for i in range(len(sequence) - K + 1)}
     return {word for word in words if all(c in allowed for c in word)}
+
+
+class KmerReference:
+    """Score one informative row against the first informative row in a cohort."""
+
+    def __init__(self, words: set[str], nucleotide: bool):
+        self.words = words
+        self.reverse = {reverse_complement(w) for w in words} if nucleotide else set()
+
+    def compare(self, words: set[str]) -> tuple[float, bool]:
+        forward_hits = len(words & self.words)
+        reverse_hits = len(words & self.reverse)
+        hits = max(forward_hits, reverse_hits)
+        score = hits / (len(words) + len(self.words) - hits)
+        reversed_strand = (
+            reverse_hits >= 3
+            and reverse_hits > 2 * forward_hits
+            and reverse_hits >= 0.25 * min(len(words), len(self.words))
+        )
+        return score, reversed_strand
 
 
 def _looks_coding(row: str) -> bool:
@@ -373,9 +439,8 @@ def inspect_fasta(input_path: str, sample_pairs: int = 200) -> dict:
     counts = Counter()
     n = total = squares = empty = cds = duplicates = checked = reversed_count = 0
     duplicate_ids, reversed_ids, scores = [], [], []
-    reference, reverse, reference_id = set(), set(), None
-    has_nt = has_aa = False
-    protein_hint = any(x.lower() == ".faa" for x in Path(input_path).suffixes)
+    reference = reference_id = None
+    detector = AlphabetDetector(input_path)
     with closing(sqlite3.connect("")) as db:
         db.execute("PRAGMA cache_size=-2048")
         db.execute("CREATE TABLE ids (id TEXT PRIMARY KEY, copies INTEGER) WITHOUT ROWID")
@@ -402,52 +467,31 @@ def inspect_fasta(input_path: str, sample_pairs: int = 200) -> dict:
             if not bases:
                 empty += 1
                 continue
-            letters = set(bases)
-            nucleotide = letters <= NT and not protein_hint
+            nucleotide = detector.observe(bases)
             if nucleotide:
-                has_nt |= letters <= set("ACGTUN") and bool(letters & set("ACGTU"))
                 cds += int(_looks_coding(bases))
-            elif letters <= AA:
-                has_aa = True
             if len(scores) >= sample_pairs or n > sample_pairs + 1:
                 continue
-            words = _kmers(bases, nucleotide)
+            words = kmers(bases, nucleotide)
             if not words:
                 continue
-            if not reference:
-                reference, reference_id = words, identifier[:128]
-                if nucleotide:
-                    reverse = {w.translate(COMPLEMENT)[::-1] for w in words}
+            if reference is None:
+                reference = KmerReference(words, nucleotide)
+                reference_id = identifier[:128]
                 continue
-            forward_hits = len(words & reference)
-            reverse_hits = len(words & reverse)
-            hits = max(forward_hits, reverse_hits)
-            scores.append(hits / (len(words) + len(reference) - hits))
-            if reverse:
+            score, reversed_strand = reference.compare(words)
+            scores.append(score)
+            if reference.reverse:
                 checked += 1
-                if (
-                    reverse_hits >= 3
-                    and reverse_hits > 2 * forward_hits
-                    and reverse_hits >= 0.25 * min(len(words), len(reference))
-                ):
+                if reversed_strand:
                     reversed_count += 1
                     if len(reversed_ids) < MAX_EXAMPLES:
                         reversed_ids.append(identifier[:128])
         lengths = _lengths(db, n, total, squares)
 
-    letters = set(counts) - GAPS
     gaps = counts["-"] + counts["."]
-    invalid = sum(counts[c] for c in letters - AA)
-    if not letters:
-        alphabet = "empty"
-    elif invalid or (has_nt and has_aa):
-        alphabet = "mixed_or_invalid"
-    elif has_aa or protein_hint:
-        alphabet = "protein"
-    elif {"T", "U"} <= letters:
-        alphabet = "mixed_or_invalid"
-    else:
-        alphabet = "rna" if "U" in letters else "dna"
+    invalid = sum(counts[c] for c in detector.letters - AA)
+    alphabet = detector.alphabet
     nt = alphabet in ("dna", "rna")
     canonical = sum(counts[c] for c in "ACGTU")
     ambiguous = sum(counts[c] for c in ("BXZJ" if alphabet == "protein" else "RYSWKMBDHVN"))

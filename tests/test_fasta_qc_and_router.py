@@ -1,6 +1,7 @@
 import gzip
 import io
 import tarfile
+import tempfile
 import zipfile
 
 import pytest
@@ -120,6 +121,25 @@ def test_exact_compression_threshold(tmp_path, size):
             assert content_type == "text/plain" and stream.read() == body
         else:
             assert name.endswith(".fasta.gz") and gzip.decompress(stream.read()) == body
+
+
+def test_gzip_upload_uses_requested_scratch_dir(tmp_path, monkeypatch, fasta):
+    path = fasta("A" * 32768)
+    scratch = tmp_path / "out" / "scratch"
+    original = tempfile.TemporaryFile
+    calls = []
+
+    def capture(*args, **kwargs):
+        calls.append(kwargs["dir"])
+        assert scratch.is_dir()
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(tempfile, "TemporaryFile", capture)
+    with upload_stream(path, scratch_dir=str(scratch)) as (name, stream, content_type):
+        assert calls == [scratch]
+        assert name == "input.fasta.gz" and content_type == "application/gzip"
+        assert gzip.decompress(stream.read()) == (tmp_path / "in.fa").read_bytes()
+    assert stream.closed and not list(scratch.iterdir())
 
 
 def test_protein_hint_does_not_depend_on_distinctive_residues(fasta):

@@ -6,7 +6,6 @@ import math
 import re
 import statistics
 from array import array
-from collections import Counter
 from pathlib import Path
 
 from .config import atomic_path
@@ -33,38 +32,36 @@ def _median(data):
     return statistics.median(data) if data else None
 
 
-def _fraction_summary(histogram: Counter, n: int, width: int) -> dict:
-    middle = {(n - 1) // 2, n // 2}
-    rank = 0
-    values = []
-    for gaps, count in sorted(histogram.items()):
-        values.extend(gaps for i in middle if rank <= i < rank + count)
-        rank += count
+def _distribution(values: list[float]) -> tuple[dict[str, float], float]:
+    """Return a summary and the median absolute deviation for the observed rows."""
+    if not values:
+        return dict.fromkeys(("min", "median", "mean", "max"), 0.0), 0.0
+    med = statistics.median(values)
+    mad = statistics.median(abs(x - med) for x in values)
     return {
-        "min": min(histogram) / width,
-        "median": statistics.fmean(values) / width,
-        "mean": sum(k * v for k, v in histogram.items()) / (n * width),
-        "max": max(histogram) / width,
-    }
+        "min": min(values),
+        "median": med,
+        "mean": statistics.fmean(values),
+        "max": max(values),
+    }, mad
 
 
 def summarize_alignment(input_path: str) -> dict:
     """Audit equal-length FASTA rows. Compute non-gap consensus and normalized entropy in two passes."""
     # Packed arrays scale with alignment width and alphabet, independent of row count.
     columns = {}
-    gap_histogram = Counter()
     for n, record in enumerate(_uniform_rows(input_path), 1):
         row = record.sequence.upper().replace(".", "-")
         width = len(row)
         if not row.isascii():
             raise ValueError("Alignment contains non-ASCII residues.")
-        gap_histogram[row.count("-")] += 1
         for symbol in set(row) - columns.keys():
             columns[symbol] = array("Q", [0]) * width
         for j, symbol in enumerate(row):
             columns[symbol][j] += 1
     gap_counts = columns.pop("-", None)
-    base = max(4 if columns.keys() <= NT else 20, len(columns))
+    is_nt = bool(columns) and columns.keys() <= NT
+    base = max(4 if is_nt else 20, len(columns))
     conserved = all_gap = majority_gap = 0
     conservation, entropies = [], []
     consensus = []
@@ -84,26 +81,42 @@ def summarize_alignment(input_path: str) -> dict:
         conservation.append(high / observed)
         entropy = -sum((v / observed) * math.log(v / observed) for v in counts.values())
         entropies.append(entropy / math.log(base))
-    gaps = _fraction_summary(gap_histogram, n, width)
-    outliers = []
-    outlier_count = 0
+    rows = []
     for record in _uniform_rows(input_path):
         row = record.sequence.upper()
         residues = width - row.count("-") - row.count(".")
         gap_fraction = (width - residues) / width
         mismatches = sum(c not in choices for c, choices in zip(row, consensus) if c not in GAPS)
         mismatch_rate = mismatches / residues if residues else None
+        rows.append((record.id[:128], gap_fraction, mismatch_rate))
+
+    gaps, gap_mad = _distribution([gap for _, gap, _ in rows])
+    observed_mismatches = [rate for _, _, rate in rows if rate is not None]
+    mismatch, mismatch_mad = _distribution(observed_mismatches)
+    gap_limit = gaps["median"] + max(0.30, 3.5 * gap_mad)
+    mismatch_limit = mismatch["median"] + max(0.20, 3.5 * mismatch_mad)
+    outliers = []
+    outlier_count = 0
+    for identifier, gap_fraction, mismatch_rate in rows:
         reasons = []
-        if gap_fraction > 0.5 or gap_fraction > gaps["median"] + 0.3:
+        if gap_fraction > 0.50 or gap_fraction > gap_limit:
             reasons.append("high_gap_fraction")
-        if mismatch_rate is not None and mismatch_rate > 0.35:
-            reasons.append("high_mismatch_rate")
+        if mismatch_rate is not None:
+            extreme = mismatch_rate > (0.65 if is_nt else 0.80)
+            conserved_nt = is_nt and mismatch["median"] <= 0.20 and mismatch_rate > 0.35
+            divergent = (
+                len(observed_mismatches) >= 4
+                and mismatch_rate > (0.25 if is_nt else 0.35)
+                and mismatch_rate > mismatch_limit
+            )
+            if extreme or conserved_nt or divergent:
+                reasons.append("high_mismatch_rate")
         if reasons:
             outlier_count += 1
             if len(outliers) < 25:
                 outliers.append(
                     {
-                        "id": record.id[:128],
+                        "id": identifier,
                         "gap_fraction": gap_fraction,
                         "mismatch_rate": mismatch_rate,
                         "reasons": reasons,
@@ -113,7 +126,7 @@ def summarize_alignment(input_path: str) -> dict:
         sequence_count=n,
         alignment_length=width,
         total_cells=n * width,
-        overall_gap_fraction=gaps["mean"],
+        overall_gap_fraction=sum(gap_counts) / (n * width) if gap_counts is not None else 0.0,
         all_gap_columns=all_gap,
         gap_gt_50pct_columns=majority_gap,
         fully_conserved_columns=conserved,
@@ -122,6 +135,7 @@ def summarize_alignment(input_path: str) -> dict:
         mean_normalized_entropy=statistics.fmean(entropies) if entropies else None,
         median_normalized_entropy=_median(entropies),
         per_sequence_gap_summary=gaps,
+        per_sequence_mismatch_summary=mismatch,
         outlier_count=outlier_count,
         outlier_sequences=outliers,
     ).model_dump(mode="json")

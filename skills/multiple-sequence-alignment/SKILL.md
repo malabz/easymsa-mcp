@@ -15,7 +15,9 @@ metadata:
 # Multiple sequence alignment
 
 Turn a path to homologous FASTA records into an auditable alignment.
-Use the seven `easymsa` tools when available. The bundled Python script covers inspection and preferences.
+Use the eight `easymsa` tools when available. The bundled Python script covers inspection and preferences.
+Use `uvx easymsa-mcp` for local paths and hybrid workflows. The zero-install cloud endpoint
+`https://api.easymsa.cn/mcp` accepts lightweight workflows with pasted data approved for upload.
 
 ## When to Use vs When NOT to Use
 
@@ -35,7 +37,7 @@ If the intended comparison is unclear, establish the locus and downstream analys
 
 ## First-Use Execution Mode Onboarding (Ask Once, Remember Forever)
 
-Inspection, local summaries, slices and resuming a job need no backend choice.
+Inspection, preparation, local summaries, slices and resuming a job need no backend choice.
 Before the first new execution, check `inspect_fasta` → `preference_status`.
 Alternatively call `configure_backend_preference()` or run the following from this skill directory.
 
@@ -86,30 +88,39 @@ python scripts/fasta_qc.py --demo --json
 ```
 
 Review `n`, `alphabet`, `lengths`, gap presence, duplicate IDs, invalid counts and warnings.
-Resolve empty rows or mixed alphabets. Record how duplicate IDs will be disambiguated.
+Check empty rows and resolve mixed alphabets before alignment.
 Equal widths are a hint that the input may already be aligned.
 Check `reverse_complement_ids` against the reported reference and sequence metadata.
 The comparison samples the cohort. A clean sample cannot rule out every strand error.
 Confirm orientation before correcting it, and keep the original.
+Use `prepare_fasta(input_path=path, output_path=clean_path)` for routine repairs without custom scripts.
+By default it strips trailing `*`, disambiguates duplicate IDs with numeric suffixes and drops empty rows.
+Investigate internal stops at the reported ungapped residue before proceeding.
+For confirmed nucleotide strand errors pass `reverse_complement_ids=["sample2", "sample8"]`.
+Use `reverse_complement_ids="auto"` only when correction against the first informative row is appropriate.
+It checks every record. Retain the returned ID map, inspect the prepared copy and use its path for alignment.
 For `cds_hint`, clarify whether a codon-aware workflow is needed before ordinary nucleotide MSA.
 
 ### 2. Route Backend & Algorithm
 
 Resolve the saved preference using the onboarding section above.
 For nucleotide cloud jobs, leave `method="auto"` to use the service's decision tree.
-For protein cloud jobs, `method="auto"` or `"supermuscle"` dispatches to **SuperMUSCLE** (`algorithm=muscle5`, auto-switching `-align` / `-super5`); remove stop markers (`*`) first.
+For protein cloud jobs, `method="auto"` or `"supermuscle"` dispatches to **SuperMUSCLE** (`algorithm=muscle5`).
+The service rejects stop markers. Check the prepared input first.
 Use `recommended_method` and `recommended_mode` as local guidance.
 The client gives the 10,000-row HAlign guard priority over the long-sequence rule.
 For median length at least 15 kb, consider FMAlign2 with MAFFT.
 For smaller or divergent cohorts, review MAFFT or minipoa.
 For local proteins, prefer [SuperMUSCLE](https://github.com/pinglu-zhang/SuperMUSCLE) (`conda install -c malab -c conda-forge supermuscle`), MAFFT, MUSCLE 5 or Clustal Omega.
+For a GPU-capable local SuperMUSCLE installation, use `algorithm_params={"gpu": true}` or CLI `--gpu`.
+Use `gpu_device` or `--gpu-device` for a specific NVIDIA device. Cloud jobs reject these options.
 Consult the [decision matrix](./references/algorithm-selection.md) for specialist modes.
 
 ### 3. Execute & Persist `easymsa_job.json`
 
 Choose a fresh output directory for each new run. Keep the input immutable.
 Call `run_msa(input_path=path, output_dir=run_dir, backend="auto", method="auto")`.
-Prefer `preprocess_mode="audit"` unless filtering is intended.
+Local jobs require `preprocess_mode="audit"` and normal strictness. Filtering applies to cloud nucleotides only.
 Use `wait=False` or a short `max_wait_seconds` for large jobs.
 The client writes `easymsa_job.json` immediately after HTTP 202.
 Retain its path. Avoid copying the file contents into chat.
@@ -144,6 +155,8 @@ For a combined cloud job check `realignment.status`. A final file can be the ini
 Call `summarize_alignment(input_path=aligned_path)` on the downloaded or local FASTA.
 Check row count against the input and account for any documented filtering.
 Report aligned width, gap fraction, conserved columns and outlier IDs.
+Compare `per_sequence_mismatch_summary` with the flagged rows. The thresholds use the cohort median
+and median absolute deviation (MAD), with different limits for nucleotide and protein alignments.
 Use a targeted slice to inspect questionable rows or boundaries.
 Reference coordinates are 1-based inclusive and include internal insertion columns.
 Return the alignment and report paths, method and concise QC findings.

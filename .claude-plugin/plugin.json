@@ -1,7 +1,7 @@
 {
   "name": "easymsa",
   "version": "0.1.0",
-  "description": "Multiple sequence alignment (MSA) Agent Skill and MCP server integrating EasyMSA cloud routing (HAlign, FMAlign2, minipoa, MAFFT, ReAlign-N) with local CLI aligners.",
+  "description": "Multiple sequence alignment (MSA) Agent Skill and MCP server for local FASTA preparation, EasyMSA cloud and local alignment, SuperMUSCLE protein support, ReAlign-N refinement and quality checks.",
   "author": {
     "name": "EasyMSA Team",
     "url": "https://easymsa.cn/"

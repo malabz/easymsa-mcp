@@ -14,8 +14,19 @@ from .models import BackendChoice, Method, Pattern, Preprocess, Stage, Strictnes
 from .workflows import TOOLS
 
 COMMANDS = dict(
-    zip(("config", "inspect", "align", "status", "refine", "summarize", "slice"), TOOLS)
+    zip(
+        ("config", "inspect", "prepare", "align", "status", "refine", "summarize", "slice"),
+        TOOLS,
+        strict=True,
+    )
 )
+
+
+def _algorithm_params(value: str) -> dict:
+    params = json.loads(value)
+    if not isinstance(params, dict):
+        raise argparse.ArgumentTypeError("Expected a JSON object for --algorithm-params.")
+    return params
 
 
 def _transport(parser):
@@ -49,6 +60,35 @@ def _parser():
         if name == "inspect":
             sub.add_argument("--demo", action="store_true")
             sub.add_argument("--sample-pairs", type=int, default=200)
+        if name in ("prepare", "slice"):
+            sub.add_argument("--output", "--output-path", "-o", dest="output_path", required=True)
+        if name == "prepare":
+            for flag, help_text in (
+                ("strip-terminal-stops", "Remove trailing * markers, including before gaps"),
+                ("deduplicate-ids", "Give repeated IDs unique numeric suffixes"),
+                ("drop-empty", "Skip empty and all-gap records"),
+            ):
+                sub.add_argument(
+                    "--" + flag, action=argparse.BooleanOptionalAction, default=True, help=help_text
+                )
+            sub.add_argument(
+                "--allow-internal-stops", action="store_true", help="Keep internal * markers"
+            )
+            sub.add_argument("--strip-gaps", action="store_true", help="Remove hyphens and dots")
+            sub.add_argument(
+                "--id-map-path", help="Write JSON provenance here even for an unchanged file"
+            )
+            group = sub.add_mutually_exclusive_group()
+            group.add_argument(
+                "--reverse-complement-ids", nargs="+", metavar="ID", help="IDs or auto"
+            )
+            group.add_argument(
+                "--auto-reverse-complement",
+                dest="reverse_complement_ids",
+                action="store_const",
+                const="auto",
+                help="Check the full nucleotide cohort",
+            )
         if name in ("align", "refine", "status"):
             sub.add_argument("--output-dir", "-o", required=True)
             sub.add_argument(
@@ -82,14 +122,21 @@ def _parser():
             sub.add_argument(
                 "--preprocess-strictness", choices=get_args(Strictness), default="normal"
             )
-            sub.add_argument("--algorithm-params", type=json.loads)
+            sub.add_argument(
+                "--algorithm-params",
+                type=_algorithm_params,
+                help="Method-specific options as a JSON object",
+            )
+            sub.add_argument("--gpu", action="store_true", help="Enable GPU on local SuperMUSCLE")
+            sub.add_argument(
+                "--gpu-device", type=int, help="Local SuperMUSCLE GPU index (implies --gpu)"
+            )
         if name == "status":
             sub.add_argument("--job-id")
             sub.add_argument("--token")
             sub.add_argument("--wait-seconds", type=float, default=30)
             sub.add_argument("--stage", choices=get_args(Stage), default="final")
         if name == "slice":
-            sub.add_argument("--output", "--output-path", "-o", dest="output_path", required=True)
             sub.add_argument("--sequence-ids", nargs="+")
             sub.add_argument("--id-regex")
             sub.add_argument("--reference-id")
@@ -109,6 +156,17 @@ def main(argv: list[str] | None = None) -> int:
         serve(**transport)
         return 0
     machine = args.pop("json")
+    if command == "prepare" and args["reverse_complement_ids"] == ["auto"]:
+        args["reverse_complement_ids"] = "auto"
+    if command == "align":
+        gpu, device = args.pop("gpu"), args.pop("gpu_device")
+        if gpu or device is not None:
+            params = args["algorithm_params"] or {}
+            if gpu:
+                params["gpu"] = True
+            if device is not None:
+                params["gpu_device"] = device
+            args["algorithm_params"] = params
     if "path" in args:
         path, demo = args.pop("path"), args.pop("demo", False)
         if sum(bool(v) for v in (path, args["input_path"], demo)) != 1:

@@ -15,7 +15,8 @@ from .alignment_stats import extract_subalignment, summarize_alignment
 from .bundle import JOB_FILE, provenance, write_bundle
 from .cloud_client import CloudError, EasyMSAClient, validate_realign_input
 from .config import Settings, configure_backend_preference
-from .discovery import PROTEIN_TOOLS, discover_tools
+from .discovery import discover_tools
+from .fasta_prepare import prepare_fasta
 from .local_runner import INSTALL, run_local, select_method
 from .models import (
     BackendChoice,
@@ -25,6 +26,7 @@ from .models import (
     Preprocess,
     Stage,
     Strictness,
+    validate_algorithm_params,
 )
 from .qc_router import inspect_fasta
 
@@ -161,11 +163,15 @@ def _execute(
         else:
             method = "muscle5"
     if active == "local" and not refine:
-        method = select_method(method, report.recommended_method, protein, discover_tools())
-        if algorithm_params or preprocess_mode != "audit" or preprocess_strictness != "normal":
+        if preprocess_mode != "audit" or preprocess_strictness != "normal":
             raise ValueError(
-                "Preprocessing and algorithm_params are cloud-only. Remove those options for local execution."
+                "Local alignment requires preprocess_mode='audit' and preprocess_strictness='normal'."
             )
+        method = select_method(method, report.recommended_method, protein, discover_tools())
+        if algorithm_params:
+            validate_algorithm_params(method, algorithm_params, local=True)
+            if threads is None:
+                threads = algorithm_params.get("thread")
     args = [
         "refine" if refine else "align",
         "--input",
@@ -209,6 +215,7 @@ def _execute(
             "realign_n" if refine else method,
             output_name="initial.fasta" if realign_enabled else "aligned.fasta",
             protein=protein,
+            algorithm_params=algorithm_params,
             **options,
         )
         if realign_enabled:
@@ -282,7 +289,7 @@ def run_msa(
     decompress_fasta: bool = True,
     timeout_seconds: float | None = None,
 ) -> dict:
-    """Align a FASTA path in a fresh output directory. Ask once on preference_required. Only save an explicit user choice. Use local_only for private data. Resume pending jobs with get_msa_job."""
+    """Align FASTA in a fresh directory. Ask once on preference_required and only save an explicit choice. Use local_only for private data. Local SuperMUSCLE accepts mode, gpu, gpu_device and thread in algorithm_params. Resume with get_msa_job."""
     return _execute(refine=False, **locals())
 
 
@@ -333,6 +340,7 @@ def get_msa_job(
 TOOLS = (
     structured(configure_backend_preference),
     structured(inspect_fasta),
+    structured(prepare_fasta),
     run_msa,
     get_msa_job,
     refine_alignment,

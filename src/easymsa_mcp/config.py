@@ -111,7 +111,9 @@ class Settings:
         default_factory=lambda: os.getenv("EASYMSA_API_BASE_URL", DEFAULT_API_SITE).rstrip("/")
     )
     frontend_base_url: str = field(
-        default_factory=lambda: os.getenv("EASYMSA_FRONTEND_BASE_URL", DEFAULT_FRONTEND_SITE).rstrip("/")
+        default_factory=lambda: os.getenv(
+            "EASYMSA_FRONTEND_BASE_URL", DEFAULT_FRONTEND_SITE
+        ).rstrip("/")
     )
     http_timeout: float = field(default_factory=lambda: _timeout("EASYMSA_HTTP_TIMEOUT", 60))
     local_timeout: float = field(default_factory=lambda: _timeout("EASYMSA_LOCAL_TIMEOUT", 1800))

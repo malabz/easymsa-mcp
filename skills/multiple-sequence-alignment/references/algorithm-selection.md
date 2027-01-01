@@ -22,15 +22,15 @@ The order matters. Exact 0.65 follows the HAlign branch. Local automatic executi
 
 - `lengths` counts aligned symbols, including gaps. Quartiles use linear interpolation and standard deviation uses the population denominator.
 - Nucleotide ambiguity supports IUPAC codes. GC uses canonical A/C/G/T/U in the denominator. The inspector treats `.` and `-` as gaps.
-- Protein-like letters outside the nucleotide alphabet and `.faa` input help identify proteins. Short amino acid strings entirely within the IUPAC nucleotide alphabet can be ambiguous. Supply a correctly named `.faa` and request local execution for known proteins.
+- Protein-like letters outside the nucleotide alphabet and `.faa` input help identify proteins. Short amino acid strings entirely within the IUPAC nucleotide alphabet can be ambiguous. Supply a correctly named `.faa` for known proteins on either backend.
 - The default compares at most 200 records with the first reference having informative 7-mers. It uses the first and last 16,384 symbols for longer rows. Increase `sample_pairs` up to 2,000 for more comparisons.
 - The similarity score averages Jaccard overlap of distinct unambiguous words, using the better strand for nucleotides. It is sensitive to repeats, short rows, ordering and word length. It cannot be read as percent identity.
 - A strand flag requires at least three reverse matches, more than twice the forward matches and at least 25% overlap relative to the smaller word set. Check the reference's orientation too.
 - `cds_hint` requires at least 80% of rows to resemble an intact standard-code reading frame with start, terminal stop, no internal stop and length divisible by three. Alternative genetic codes, partial CDS and introns can defeat the heuristic.
 
-## Specialist modes outside the seven tools
+## Algorithm parameters and specialist modes
 
-The CLI exposes `--method` and a small set of workflow controls. The flags below describe the underlying programs for analyses requiring manual control. Keep a copy of the exact command, software version and inputs alongside the resulting FASTA.
+Use `run_msa` with `algorithm_params` or CLI `--algorithm-params` for supported modes. The tables also describe native flags for specialist workflows. Keep the command, software version and inputs alongside the resulting FASTA.
 
 ### MAFFT
 
@@ -45,7 +45,7 @@ The CLI exposes `--method` and a small set of workflow controls. The flags below
 | Add fragments | Partial queries on a full-length backbone | `--addfragments partial.fa existing.fa` |
 | Check strand | Orientation varies and strand correction is intended | `--adjustdirection input.fa` |
 
-The local wrapper uses L-INS-i below 200 rows, otherwise `--auto`. The 200 threshold is this client's policy. MAFFT may select a faster strategy silently, depending on size and version. Check the run log. Pairwise refinement can cost considerable memory on long sequences.
+The local wrapper defaults to L-INS-i below 200 rows and `--auto` otherwise. Select `localpair`, `globalpair`, `fast` or `auto` with `mode`. Pair modes default to 1,000 iterations. Fast defaults to zero. Use `maxiterate` (0–1,000) for a specific count in these modes. Supplying only an iteration count at 200 or more rows selects `--retree 2`. Explicit `auto` leaves the strategy to MAFFT. Set `reorder` to true to permit row reordering. Other native strategies in the table require an external invocation.
 
 When adding records, existing columns can move as new sites appear. `--keeplength` can discard insertions to preserve the coordinate system. `--mapout` records correspondence. Direction correction can prefix changed identifiers with `_R_`. Preserve an ID map and compare strand flags afterward. See the [MAFFT manual](https://mafft.cbrc.jp/alignment/software/manual/manual.html), [sequence addition guide](https://mafft.cbrc.jp/alignment/software/addsequences.html) and [direction options](https://mafft.cbrc.jp/alignment/software/adjustdirection.html).
 
@@ -53,7 +53,7 @@ When adding records, existing columns can move as new sites appear. `--keeplengt
 
 | Tool | Role | Limit |
 | --- | --- | --- |
-| [SuperMUSCLE](https://github.com/pinglu-zhang/SuperMUSCLE) | Default protein engine on EasyMSA cloud (`algorithm=muscle5`) and preferred local CLI (`conda install -c malab -c conda-forge supermuscle`); auto-selects `-align` (≤500 seqs) or `-super5` (>500 seqs or >50M count×residues) with optional CUDA GPU acceleration (`-gpu`) | Rejects stop markers (`*`) on EasyMSA cloud; also supports nucleotide local CLI with `-nt` |
+| [SuperMUSCLE](https://github.com/pinglu-zhang/SuperMUSCLE) | Default protein engine on EasyMSA cloud (`algorithm=muscle5`) and preferred local CLI (`conda install -c malab -c conda-forge supermuscle`). Local auto uses `-align` through 500 rows and `-super5` above 500. Optional acceleration uses `--gpu` and `--gpu-device` locally | Cloud rejects stop markers (`*`) and GPU parameters. Local Super5 also accepts nucleotide input with `-nt` |
 | [MUSCLE 5](https://drive5.com/muscle5/manual/cmd_align.html) | `-align` for up to 1,000 rows in this wrapper. Native `-stratified` generates replicates for sensitivity analysis | An ensemble needs separate handling before FASTA audit |
 | [MUSCLE Super5](https://drive5.com/muscle5/manual/cmd_super5.html) | `-super5` for more than 1,000 rows | Full stratified ensembles require the regular align command |
 | [Clustal Omega](https://github.com/GSLBiotech/clustal-omega/blob/master/README) | Scalable protein baseline with FASTA output | Compare ambiguous blocks with an independent method |

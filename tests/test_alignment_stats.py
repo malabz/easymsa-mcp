@@ -1,4 +1,5 @@
 import math
+from itertools import combinations
 
 import pytest
 
@@ -20,6 +21,12 @@ def test_column_metrics_and_outliers(fasta):
     assert info["mean_normalized_entropy"] == pytest.approx(3 * h / 4)
     assert info["median_normalized_entropy"] == pytest.approx(h)
     assert info["per_sequence_gap_summary"]["median"] == 0.5
+    assert info["per_sequence_mismatch_summary"] == {
+        "min": 0.0,
+        "median": 0.0,
+        "mean": 0.2,
+        "max": 1.0,
+    }
     assert info["outlier_count"] == 1
     assert info["outlier_sequences"][0]["id"] == "row5"
     assert info["outlier_sequences"][0]["mismatch_rate"] == 1
@@ -31,8 +38,76 @@ def test_fully_conserved_and_all_gap_rows(fasta):
     assert info["outlier_sequences"][0]["reasons"] == ["high_gap_fraction"]
     info = summarize_alignment(fasta("---", "..."))
     assert info["mean_conservation"] is None and info["all_gap_columns"] == 3
+    assert info["per_sequence_mismatch_summary"] == dict.fromkeys(
+        ("min", "median", "mean", "max"), 0
+    )
+    assert all(r["mismatch_rate"] is None for r in info["outlier_sequences"])
     with pytest.raises(ValueError, match="uniform"):
         summarize_alignment(fasta("AC", "ACG"))
+
+
+def test_divergent_protein_family_and_contaminant(fasta):
+    # Nine shared sites and one shared site per pair give 10/24 pairwise identity.
+    # Each row disagrees with the consensus at ten of the fifteen variable sites.
+    family = [
+        "MPELQFKIT" + "".join("L" if i in pair else aa for pair in combinations(range(6), 2))
+        for i, aa in enumerate("ACDEFG")
+    ]
+    info = summarize_alignment(fasta(*family))
+    assert info["outlier_count"] == 0 and info["outlier_sequences"] == []
+    assert set(info["per_sequence_mismatch_summary"].values()) == {10 / 24}
+
+    info = summarize_alignment(fasta(*family, "MPEWSRTNHYIKWVISPRHMQVTN"))
+    assert info["per_sequence_mismatch_summary"]["median"] == 10 / 24
+    assert info["outlier_count"] == 1
+    assert info["outlier_sequences"] == [
+        {
+            "id": "row7",
+            "gap_fraction": 0.0,
+            "mismatch_rate": 0.875,
+            "reasons": ["high_mismatch_rate"],
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    "symbol,errors,flagged",
+    [
+        ("T", [0, 0, 0, 3], True),  # Relative nucleotide threshold below 35%.
+        ("T", [0, 0, 4], True),  # Conserved nucleotides, even in a small cohort.
+        ("T", [0, 0, 3], False),
+        ("E", [0, 0, 0, 3], False),  # Protein floor.
+        ("E", [0, 0, 0, 4], True),
+        ("E", [0, 0, 8], False),  # Three observations, exactly 80%.
+        ("E", [0, 0, 9], True),
+    ],
+)
+def test_relative_and_absolute_mismatch_cutoffs(fasta, symbol, errors, flagged):
+    rows = [symbol * k + "A" * (10 - k) for k in errors]
+    info = summarize_alignment(fasta(*rows, "-" * 10))
+    assert info["per_sequence_mismatch_summary"]["mean"] == pytest.approx(
+        sum(errors) / 10 / len(errors)
+    )
+    outliers = [r["id"] for r in info["outlier_sequences"] if "high_mismatch_rate" in r["reasons"]]
+    assert outliers == ([f"row{len(rows)}"] if flagged else [])
+
+
+@pytest.mark.parametrize(
+    "symbol,errors,flagged", [("G", 6, False), ("G", 7, True), ("E", 7, False)]
+)
+def test_mismatch_mad_and_nucleotide_ceiling(fasta, symbol, errors, flagged):
+    # Rates of 0, 0, 0.3, 0.4 and 0.6 or 0.7 give a median and MAD of 0.3.
+    rows = ["A" * 10, "A" * 10, "TTTAAAAAAA", "CCCCAAAAAA", symbol * errors + "A" * (10 - errors)]
+    info = summarize_alignment(fasta(*rows))
+    assert info["per_sequence_mismatch_summary"]["median"] == 0.3
+    assert [r["id"] for r in info["outlier_sequences"]] == (["row5"] if flagged else [])
+
+
+def test_gap_variability_changes_relative_cutoff(fasta):
+    tight = summarize_alignment(fasta("AAAA", "AAAA", "AAAA", "AA--"))
+    assert tight["outlier_count"] == 1
+    broad = summarize_alignment(fasta("AAAA", "AAAA", "AAA-", "AA--"))
+    assert broad["outlier_count"] == 0
 
 
 def test_subalignment_reference_and_filters(fasta, tmp_path):

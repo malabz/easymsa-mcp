@@ -12,8 +12,9 @@ import yaml
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from easymsa_mcp import cli, server
+from easymsa_mcp import __version__, cli, server
 from easymsa_mcp.config import configure_backend_preference
+from easymsa_mcp.fasta_stream import read_fasta
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT / "skills" / "multiple-sequence-alignment"
@@ -21,6 +22,7 @@ SCRIPT = SKILL / "scripts" / "fasta_qc.py"
 EXPECTED = {
     "configure_backend_preference",
     "inspect_fasta",
+    "prepare_fasta",
     "run_msa",
     "get_msa_job",
     "refine_alignment",
@@ -36,13 +38,20 @@ async def test_registered_schemas():
         inputs = getattr(tool, "input_schema", None) or tool.inputSchema
         outputs = getattr(tool, "output_schema", None) or tool.outputSchema
         assert inputs["type"] == outputs["type"] == "object" and tool.description
+        if tool.name == "prepare_fasta":
+            assert set(inputs["required"]) == {"input_path", "output_path"}
+            assert inputs["properties"]["strip_terminal_stops"]["default"] is True
+            assert inputs["properties"]["strip_gaps"]["default"] is False
+        if tool.name == "run_msa":
+            assert "algorithm_params" in inputs["properties"]
+            assert not {"gpu", "gpu_device"} & inputs["properties"].keys()
         if tool.name in {"run_msa", "refine_alignment"}:
             assert inputs["properties"]["backend"]["enum"] == ["auto", "easymsa_cloud", "local"]
             assert not inputs["properties"]["save_preference_and_run"]["default"]
             assert set(inputs["required"]) == {"input_path", "output_dir"}
 
 
-async def test_real_stdio_handshake(tmp_path):
+async def test_real_stdio_handshake(tmp_path, fasta):
     params = StdioServerParameters(
         command=sys.executable, args=["-m", "easymsa_mcp.cli"], env=dict(os.environ)
     )
@@ -50,6 +59,13 @@ async def test_real_stdio_handshake(tmp_path):
         async with stdio_client(params) as streams, ClientSession(*streams) as session:
             await session.initialize()
             assert {t.name for t in (await session.list_tools()).tools} == EXPECTED
+            response = await session.call_tool(
+                "prepare_fasta",
+                {"input_path": fasta("MFE*"), "output_path": str(tmp_path / "clean.faa")},
+            )
+            prepared = getattr(response, "structured_content", None) or response.structuredContent
+            assert prepared["terminal_stops_stripped"] == 1
+            assert next(read_fasta(prepared["output_path"])).sequence == "MFE"
             response = await session.call_tool(
                 "run_msa", {"input_path": "absent", "output_dir": str(tmp_path)}
             )
@@ -127,6 +143,8 @@ def test_cli_all_commands(capsys, tmp_path, fasta, binary):
     binary("realign_n")
     assert run("inspect", "--demo")["n"] == 12
     assert run("inspect", path)["has_gaps"]
+    prepared = run("prepare", path, "-o", str(tmp_path / "clean.fa"), "--strip-gaps")
+    assert prepared["status"] == "completed" and prepared["gaps_stripped"] == 1
     assert run("align", path, "-o", str(tmp_path), code=2)["status"] == "preference_required"
     assert run("config", "--default-backend", "local")["configured"]
     assert run("align", "--input", path, "-o", str(tmp_path / "run"))["status"] == "completed"
@@ -140,6 +158,73 @@ def test_cli_all_commands(capsys, tmp_path, fasta, binary):
         == 3
     )
     assert not run("config", "--reset")["configured"]
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        ["--auto-reverse-complement"],
+        ["--reverse-complement-ids", "auto"],
+        ["--reverse-complement-ids", "row2", "row3"],
+    ],
+)
+def test_prepare_cli_strands(capsys, tmp_path, fasta, flags):
+    forward = "ACGTTACGTGCCATGACTCCTTAGTCTGATT"
+    reverse = "AATCAGACTAAGGAGTCATGGCACGTAACGT"
+    target = tmp_path / "clean.fa"
+    source = fasta(forward, reverse, reverse)
+    assert cli.main(["prepare", source, "-o", str(target), *flags, "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["reverse_complemented_ids"] == ["row2", "row3"]
+    assert [r.sequence for r in read_fasta(target)] == [forward] * 3
+
+
+def test_prepare_cli_overrides(capsys, tmp_path):
+    source, target = tmp_path / "test.faa", tmp_path / "copy.faa"
+    source.write_text(">x\nM*E*\n>x\n--\n")
+    mapping = tmp_path / "map.json"
+    args = ["prepare", str(source), "-o", str(target), "--json"]
+    assert cli.main(args) == 1
+    assert "Internal stop" in json.loads(capsys.readouterr().out)["message"]
+    assert (
+        cli.main(
+            [
+                *args,
+                "--no-strip-terminal-stops",
+                "--allow-internal-stops",
+                "--no-deduplicate-ids",
+                "--no-drop-empty",
+                "--id-map-path",
+                str(mapping),
+            ]
+        )
+        == 0
+    )
+    assert json.loads(capsys.readouterr().out)["id_map_path"] == str(mapping)
+    assert list(read_fasta(target)) == list(read_fasta(source))
+
+
+def test_align_cli_gpu_merge(tmp_path, binary, fasta, capsys):
+    configure_backend_preference("local")
+    binary("supermuscle")
+    args = [
+        "align",
+        fasta("MFE", "MFG"),
+        "-o",
+        str(tmp_path / "gpu"),
+        "--method",
+        "supermuscle",
+        "--gpu",
+        "--gpu-device",
+        "0",
+        "--algorithm-params",
+        '{"mode":"super5","thread":2}',
+        "--json",
+    ]
+    assert cli.main(args) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["threads"] == 2 and data["command"][2] == "-super5"
+    assert data["command"][-3:] == ["-gpu", "-gpu-device", "0"]
 
 
 def test_cli_prompts_only_once(tmp_path, monkeypatch, binary, fasta):
@@ -187,7 +272,8 @@ def test_installed_cli_demo():
 
 def test_skill_frontmatter_and_links():
     skill = (SKILL / "SKILL.md").read_text(encoding="utf-8")
-    assert 140 <= len(skill.splitlines()) <= 200
+    assert 140 < len(skill.splitlines()) < 200
+    assert all(name in skill for name in EXPECTED)
     _, header, body = skill.split("---", 2)
     info = yaml.safe_load(header)
     assert info["name"] == SKILL.name and info["license"] == "MIT"
@@ -197,7 +283,7 @@ def test_skill_frontmatter_and_links():
     meta = info["metadata"]
     assert meta["edam-topic"] == "topic_0182" and meta["edam-operation"] == "operation_0492"
     assert meta["edam-input-format"] == meta["edam-output-format"] == "format_1929"
-    assert meta["homepage"] and meta["version"] and meta["author"]
+    assert meta["homepage"] and meta["version"] == "0.1.0" and meta["author"]
     links = set(re.findall(r"\]\((\./[^)]+)\)", body))
     assert {
         "./scripts/fasta_qc.py",
@@ -217,5 +303,7 @@ def test_manifests(manifest):
     data = json.loads((ROOT / manifest).read_text(encoding="utf-8"))
     if "mcpServers" in data:
         assert data["mcpServers"]["easymsa"]["command"] == "uvx"
-    else:
-        assert data["name"] and data["version"] == "0.1.0"
+    if manifest != "mcp_config.json":
+        assert data["name"] and data["version"] == __version__ == "0.1.0"
+    if manifest == "server.json":
+        assert all(package["version"] == __version__ for package in data["packages"])

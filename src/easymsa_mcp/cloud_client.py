@@ -46,9 +46,7 @@ def validate_protein_cloud_input(input_path: str | Path) -> None:
     for count, row in enumerate(read_fasta(input_path), 1):
         seq = row.sequence.upper()
         if "*" in seq:
-            raise ValueError(
-                f"EasyMSA SuperMUSCLE rejects stop markers (*) in record '{row.id}'."
-            )
+            raise ValueError(f"EasyMSA SuperMUSCLE rejects stop markers (*) in record '{row.id}'.")
         bad = set(seq) - allowed
         if bad:
             raise ValueError(
@@ -247,7 +245,10 @@ class EasyMSAClient:
 
     def _submit(self, endpoint, input_path, output_dir, fields, metadata):
         directory = Path(output_dir).expanduser().absolute()
-        with _reserve_submission(directory), upload_stream(input_path) as upload:
+        with (
+            _reserve_submission(directory),
+            upload_stream(input_path, scratch_dir=directory) as upload,
+        ):
             response = self.http.post(endpoint, data=fields, files={"input_file": upload})
             body = _json(response)
             if response.status_code != 202:
@@ -257,7 +258,9 @@ class EasyMSAClient:
                 directory,
                 job,
                 metadata or {},
-                "supermuscle" if fields.get("algorithm") == "muscle5" else fields.get("algorithm", "realign_n"),
+                "supermuscle"
+                if fields.get("algorithm") == "muscle5"
+                else fields.get("algorithm", "realign_n"),
             )
 
     def save_job(self, directory: Path, job: JobCredentials, metadata: dict, method: str) -> dict:

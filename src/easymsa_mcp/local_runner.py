@@ -18,7 +18,7 @@ from .cloud_client import validate_realign_input
 from .config import Settings, atomic_path
 from .discovery import PROTEIN_TOOLS, discover_tools
 from .fasta_stream import Record, read_fasta, write_fasta
-from .models import PATTERNS, Pattern
+from .models import PATTERNS, Pattern, validate_algorithm_params
 
 TOOL = {"halign3": "halign", "fmalign2_mafft": "fmalign2", "muscle5": "supermuscle"}
 INSTALL = (
@@ -39,11 +39,30 @@ def select_method(method: str, recommended: str, protein: bool, tools: dict) -> 
     if method not in allowed or TOOL.get(method, method) not in tools:
         if protein:
             raise ValueError(
-                "Local protein alignment requires supermuscle, mafft, muscle or clustalo. " + INSTALL
+                "Local protein alignment requires supermuscle, mafft, muscle or clustalo. "
+                + INSTALL
             )
         key = TOOL.get(method, method)
         raise ValueError(f"Install {key} on PATH or set EASYMSA_{key.upper()}_BIN. " + INSTALL)
     return method
+
+
+def _mafft_options(n: int, params: dict) -> list[str]:
+    mode = params.get("mode")
+    if mode is None:
+        if n < 200:
+            mode = "localpair"
+        else:
+            mode = "fast" if "maxiterate" in params else "auto"
+    if mode == "auto":
+        args = ["--auto"]
+    elif mode == "fast":
+        args = ["--retree", "2", "--maxiterate", str(params.get("maxiterate", 0))]
+    else:
+        args = ["--" + mode, "--maxiterate", str(params.get("maxiterate", 1000))]
+    if params.get("reorder"):
+        args.append("--reorder")
+    return args
 
 
 def build_command(
@@ -54,8 +73,11 @@ def build_command(
     pattern: Pattern,
     *,
     protein: bool = True,
+    algorithm_params: dict | None = None,
 ) -> tuple[list[str], bool]:
     """Return arguments and whether stdout is the aligned FASTA."""
+    params = algorithm_params or {}
+    validate_algorithm_params(method, params, local=True)
     prefix = [binary]
     suffix = Path(binary).suffix.lower()
     if suffix == ".py":
@@ -65,17 +87,25 @@ def build_command(
     t = str(threads)
     src, dest = "input.fasta", "result.fasta"
     if method == "mafft":
-        mode = ["--localpair", "--maxiterate", "1000"] if n < 200 else ["--auto"]
-        return prefix + mode + ["--thread", t, src], True
+        return prefix + _mafft_options(n, params) + ["--thread", t, src], True
     if method == "minipoa":
         return prefix + [src, "-S", "-t", t, "-r1"], True
-    if method in ("supermuscle", "muscle5"):
-        if n <= 500:
-            args = ["-align", src, "-t", t, "-o", dest]
+    if method in ("supermuscle", "muscle5", "muscle"):
+        mode = params.get("mode", "auto")
+        if mode == "auto":
+            limit = 1000 if method == "muscle" else 500
+            mode = "align" if n <= limit else "super5"
+        args = ["-" + mode, src]
+        if method == "muscle":
+            args.extend(["-output", dest, "-threads", t])
         else:
-            args = ["-super5", src, "-amino" if protein else "-nt", "-t", t, "-o", dest]
-    elif method == "muscle":
-        args = ["-align" if n <= 1000 else "-super5", src, "-output", dest, "-threads", t]
+            if mode == "super5":
+                args.append("-amino" if protein else "-nt")
+            args.extend(["-t", t, "-o", dest])
+            if params.get("gpu", "gpu_device" in params):
+                args.append("-gpu")
+                if "gpu_device" in params:
+                    args.extend(["-gpu-device", str(params["gpu_device"])])
     elif method == "clustalo":
         args = ["-i", src, "-o", dest, "--outfmt=fasta", "--threads", t, "--force"]
     elif method == "halign3":
@@ -208,14 +238,16 @@ def run_local(
     realign_pattern: Pattern = "local_then_global",
     output_name: str = "aligned.fasta",
     protein: bool = False,
+    algorithm_params: dict | None = None,
 ) -> dict:
     tools = discover_tools()
     key = TOOL.get(method, method)
     if key not in tools:
         raise ValueError(f"Install {key} on PATH or set EASYMSA_{key.upper()}_BIN.")
     timeout = timeout_seconds if timeout_seconds is not None else Settings().local_timeout
-    threads = 1 if threads is None else threads
-    if threads < 1 or timeout <= 0:
+    if threads is None:
+        threads = (algorithm_params or {}).get("thread", 1)
+    if type(threads) is not int or threads < 1 or timeout <= 0:
         raise ValueError("Threads and timeout must be positive.")
     refine = method == "realign_n"
     if refine:
@@ -226,7 +258,15 @@ def run_local(
         raise ValueError("Choose a different output directory to preserve the input.")
     with _scratch(output_dir) as work, closing(sqlite3.connect("")) as db:
         n, rna = _prepare(input_path, work, db, refine)
-        cmd, stdout = build_command(tools[key], method, n, threads, realign_pattern, protein=protein)
+        cmd, stdout = build_command(
+            tools[key],
+            method,
+            n,
+            threads,
+            realign_pattern,
+            protein=protein,
+            algorithm_params=algorithm_params,
+        )
         env = dict(os.environ, OMP_NUM_THREADS=str(threads))
         if "mafft" in tools:
             env["PATH"] = str(Path(tools["mafft"]).parent) + os.pathsep + env.get("PATH", "")

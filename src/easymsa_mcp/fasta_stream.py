@@ -102,9 +102,14 @@ def write_fasta(path: str | Path, records: Iterable[Record]) -> None:
 
 
 @contextmanager
-def upload_stream(path: str | Path) -> Iterator[tuple[str, BinaryIO, str]]:
+def upload_stream(
+    path: str | Path, *, scratch_dir: str | Path | None = None
+) -> Iterator[tuple[str, BinaryIO, str]]:
     """Provide a seekable multipart file. Normalize containers unsupported by v1."""
     path = Path(path).expanduser()
+    if scratch_dir is not None:
+        scratch_dir = Path(scratch_dir).expanduser()
+        scratch_dir.mkdir(parents=True, exist_ok=True)
     suffix = path.suffix.lower()
     archive = path.name.lower().endswith((*TAR_SUFFIXES, ".zip", ".bz2", ".xz"))
     if not archive and (suffix == ".gz" or path.stat().st_size <= GZIP_THRESHOLD):
@@ -114,7 +119,7 @@ def upload_stream(path: str | Path) -> Iterator[tuple[str, BinaryIO, str]]:
             else:
                 yield "input.fasta", stream, "text/plain"
         return
-    with tempfile.TemporaryFile() as temp:
+    with tempfile.TemporaryFile(dir=scratch_dir) as temp:
         with gzip.GzipFile(fileobj=temp, mode="wb", mtime=0) as compressed:
             if archive:
                 with io.TextIOWrapper(compressed, encoding="utf-8", newline="\n") as out:
