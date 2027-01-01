@@ -1,0 +1,27 @@
+{
+  "name": "easymsa",
+  "version": "0.1.0",
+  "description": "Multiple sequence alignment (MSA) Agent Skill and MCP server integrating EasyMSA cloud routing (HAlign, FMAlign2, minipoa, MAFFT, ReAlign-N) with local CLI aligners.",
+  "author": {
+    "name": "EasyMSA Team",
+    "url": "https://easymsa.cn/"
+  },
+  "homepage": "https://easymsa.cn/",
+  "repository": "https://github.com/malabz/easymsa-mcp",
+  "license": "MIT",
+  "mcpServers": {
+    "easymsa": {
+      "command": "uvx",
+      "args": ["easymsa-mcp"]
+    }
+  },
+  "keywords": [
+    "bioinformatics",
+    "multiple-sequence-alignment",
+    "msa",
+    "genomics",
+    "easymsa",
+    "mafft",
+    "halign"
+  ]
+}

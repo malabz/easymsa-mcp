@@ -1,0 +1,79 @@
+[project]
+name = "easymsa-mcp"
+version = "0.1.0"
+description = "MCP server and Agent Skill for large-scale nucleotide and protein multiple sequence alignment powered by EasyMSA and local aligners."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+authors = [
+    { name = "EasyMSA Team", email = "zouquan@nclab.net" },
+]
+keywords = [
+    "bioinformatics",
+    "multiple-sequence-alignment",
+    "msa",
+    "genomics",
+    "mcp",
+    "model-context-protocol",
+    "agent-skills",
+    "easymsa",
+    "halign",
+    "mafft",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+]
+dependencies = [
+    "anyio>=4.5",
+    "pywin32>=310; sys_platform == 'win32'",
+    "mcp>=1.12.0,<3.0.0",
+    "httpx>=0.27.0",
+    "pydantic>=2.11,<3",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.24.0",
+    "PyYAML>=6",
+    "ruff>=0.11",
+]
+
+[project.urls]
+Homepage = "https://easymsa.cn/"
+Repository = "https://github.com/malabz/easymsa-mcp"
+Issues = "https://github.com/malabz/easymsa-mcp/issues"
+
+[project.scripts]
+easymsa-mcp = "easymsa_mcp.cli:main"
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.package-data]
+easymsa_mcp = ["assets/*.fasta"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+extend-exclude = ["tmp", "skills/multiple-sequence-alignment/scripts/fasta_qc.py"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["easymsa_mcp*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

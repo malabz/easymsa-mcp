@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "easymsa": {
+      "command": "uvx",
+      "args": ["easymsa-mcp"],
+      "env": {
+        "EASYMSA_API_BASE_URL": "https://api.easymsa.cn",
+        "EASYMSA_FRONTEND_BASE_URL": "https://easymsa.cn"
+      }
+    }
+  }
+}

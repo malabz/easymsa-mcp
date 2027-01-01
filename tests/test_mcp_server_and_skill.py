@@ -1,0 +1,221 @@
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import anyio
+import httpx
+import pytest
+import yaml
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+from easymsa_mcp import cli, server
+from easymsa_mcp.config import configure_backend_preference
+
+ROOT = Path(__file__).resolve().parents[1]
+SKILL = ROOT / "skills" / "multiple-sequence-alignment"
+SCRIPT = SKILL / "scripts" / "fasta_qc.py"
+EXPECTED = {
+    "configure_backend_preference",
+    "inspect_fasta",
+    "run_msa",
+    "get_msa_job",
+    "refine_alignment",
+    "summarize_alignment",
+    "extract_subalignment",
+}
+
+
+async def test_registered_schemas():
+    listed = await server.mcp.list_tools()
+    assert {tool.name for tool in listed} == EXPECTED
+    for tool in listed:
+        inputs = getattr(tool, "input_schema", None) or tool.inputSchema
+        outputs = getattr(tool, "output_schema", None) or tool.outputSchema
+        assert inputs["type"] == outputs["type"] == "object" and tool.description
+        if tool.name in {"run_msa", "refine_alignment"}:
+            assert inputs["properties"]["backend"]["enum"] == ["auto", "easymsa_cloud", "local"]
+            assert not inputs["properties"]["save_preference_and_run"]["default"]
+            assert set(inputs["required"]) == {"input_path", "output_dir"}
+
+
+async def test_real_stdio_handshake(tmp_path):
+    params = StdioServerParameters(
+        command=sys.executable, args=["-m", "easymsa_mcp.cli"], env=dict(os.environ)
+    )
+    with anyio.fail_after(35):
+        async with stdio_client(params) as streams, ClientSession(*streams) as session:
+            await session.initialize()
+            assert {t.name for t in (await session.list_tools()).tools} == EXPECTED
+            response = await session.call_tool(
+                "run_msa", {"input_path": "absent", "output_dir": str(tmp_path)}
+            )
+            data = getattr(response, "structured_content", None) or response.structuredContent
+            assert data["status"] == "preference_required"
+            response = await session.call_tool(
+                "configure_backend_preference", {"default_backend": "local"}
+            )
+            assert json.loads(response.content[0].text)["configured"]
+    assert configure_backend_preference()["default_backend"] == "local"
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        [],
+        ["serve"],
+        ["--transport", "stdio"],
+        ["serve", "--transport", "streamable-http", "--host", "127.0.0.1", "--port", "8765"],
+        ["--transport", "streamable-http", "--port", "8765"],
+    ],
+)
+def test_serve_transports(monkeypatch, argv):
+    calls = []
+
+    def run(self, transport, **kwargs):
+        if transport == "streamable-http":
+            settings = getattr(self, "settings", None)
+            if not server.SDK_V2:
+                assert not kwargs
+                assert settings.port == 8765
+            assert kwargs.get("port", getattr(settings, "port", None)) == 8765
+            assert kwargs.get("host", getattr(settings, "host", None)) == "127.0.0.1"
+        calls.append(transport)
+
+    monkeypatch.setattr(server.MCPServer, "run", run)
+    assert cli.main(argv) == 0
+    assert calls == ["streamable-http" if "streamable-http" in argv else "stdio"]
+
+
+async def test_streamable_http_initialize():
+    app = server.create_server().streamable_http_app()
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://127.0.0.1:8000",
+        ) as client,
+    ):
+        response = await client.post(
+            "/mcp",
+            headers={"accept": "application/json, text/event-stream"},
+            json={
+                "jsonrpc": "2.0",
+                "method": "initialize",
+                "id": 1,
+                "params": {
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": {},
+                    "clientInfo": {"name": "test", "version": "1"},
+                },
+            },
+        )
+        assert response.status_code == 200, response.text
+        assert "serverInfo" in response.text and "easymsa" in response.text
+
+
+def test_cli_all_commands(capsys, tmp_path, fasta, binary):
+    def run(*args, code=0):
+        assert cli.main([*args, "--json"]) == code
+        return json.loads(capsys.readouterr().out)
+
+    path = fasta("ACGT", "ACG-")
+    binary()
+    binary("realign_n")
+    assert run("inspect", "--demo")["n"] == 12
+    assert run("inspect", path)["has_gaps"]
+    assert run("align", path, "-o", str(tmp_path), code=2)["status"] == "preference_required"
+    assert run("config", "--default-backend", "local")["configured"]
+    assert run("align", "--input", path, "-o", str(tmp_path / "run"))["status"] == "completed"
+    assert run("refine", path, "-o", str(tmp_path / "refine"))["status"] == "completed"
+    assert run("status", "-o", str(tmp_path), "--wait-seconds", "0", code=1)["status"] == "error"
+    assert run("summarize", path)["alignment_length"] == 4
+    assert (
+        run("slice", path, "--output", str(tmp_path / "out.fa"), "--start-col", "2")[
+            "alignment_length"
+        ]
+        == 3
+    )
+    assert not run("config", "--reset")["configured"]
+
+
+def test_cli_prompts_only_once(tmp_path, monkeypatch, binary, fasta):
+    binary()
+    answers = iter(["local"])
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda question: next(answers))
+    path = fasta("ACG", "ACA")
+    for folder in ("first", "next"):
+        assert cli.main(["align", path, "-o", str(tmp_path / folder)]) == 0
+    assert configure_backend_preference()["default_backend"] == "local"
+
+
+def test_portable_no_site_packages_and_shared_preference(fasta):
+    def run(*args):
+        proc = subprocess.run(
+            [sys.executable, "-I", "-S", str(SCRIPT), *args, "--json"],
+            capture_output=True,
+            check=True,
+            text=True,
+            timeout=20,
+        )
+        return json.loads(proc.stdout)
+
+    demo = run("--demo")
+    assert demo["n"] == 12 and demo["alphabet"] == "dna" and not demo["is_aligned_length_uniform"]
+    assert not run("--show-preference")["configured"]
+    assert run("--set-default-backend", "local") == configure_backend_preference()
+    assert run("--input", fasta("MEFK", "MEFR"))["alphabet"] == "protein"
+    configure_backend_preference("easymsa_cloud")
+    assert run("--show-preference")["default_backend"] == "easymsa_cloud"
+    subprocess.run([sys.executable, "tools/sync_skill.py", "--check"], cwd=ROOT, check=True)
+
+
+def test_installed_cli_demo():
+    proc = subprocess.run(
+        [sys.executable, "-m", "easymsa_mcp.cli", "inspect", "--demo", "--json"],
+        capture_output=True,
+        check=True,
+        text=True,
+        timeout=20,
+    )
+    assert json.loads(proc.stdout)["sequence_count"] == 12
+
+
+def test_skill_frontmatter_and_links():
+    skill = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+    assert 140 <= len(skill.splitlines()) <= 200
+    _, header, body = skill.split("---", 2)
+    info = yaml.safe_load(header)
+    assert info["name"] == SKILL.name and info["license"] == "MIT"
+    assert info["description"].startswith("Use when") and re.search(
+        r"[\u4e00-\u9fff]", info["description"]
+    )
+    meta = info["metadata"]
+    assert meta["edam-topic"] == "topic_0182" and meta["edam-operation"] == "operation_0492"
+    assert meta["edam-input-format"] == meta["edam-output-format"] == "format_1929"
+    assert meta["homepage"] and meta["version"] and meta["author"]
+    links = set(re.findall(r"\]\((\./[^)]+)\)", body))
+    assert {
+        "./scripts/fasta_qc.py",
+        "./references/algorithm-selection.md",
+        "./references/easymsa-cloud-protocol.md",
+        "./references/troubleshooting.md",
+    } <= links
+    for link in links:
+        assert (SKILL / link.split("#")[0]).is_file()
+    assert (SKILL / "usage-guide.md").is_file()
+
+
+@pytest.mark.parametrize(
+    "manifest", ["plugin.json", ".claude-plugin/plugin.json", "mcp_config.json", "server.json"]
+)
+def test_manifests(manifest):
+    data = json.loads((ROOT / manifest).read_text(encoding="utf-8"))
+    if "mcpServers" in data:
+        assert data["mcpServers"]["easymsa"]["command"] == "uvx"
+    else:
+        assert data["name"] and data["version"] == "0.1.0"

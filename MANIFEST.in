@@ -1,0 +1,4 @@
+include plugin.json mcp_config.json server.json .claude-plugin/plugin.json
+include assets/logo.svg docs/ARCHITECTURE.md tools/sync_skill.py
+recursive-include skills/multiple-sequence-alignment *.md *.py *.fasta
+recursive-include tests *.py

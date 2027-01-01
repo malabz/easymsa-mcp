@@ -1,0 +1,20 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json",
+  "name": "cn.easymsa/easymsa-mcp",
+  "description": "Hybrid cloud and local multiple sequence alignment (MSA) MCP server powered by EasyMSA.",
+  "version": "0.1.0",
+  "repository": {
+    "url": "https://github.com/malabz/easymsa-mcp",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "easymsa-mcp",
+      "version": "0.1.0",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}

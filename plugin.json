@@ -1,0 +1,18 @@
+{
+  "name": "easymsa",
+  "displayName": "EasyMSA",
+  "version": "0.1.0",
+  "description": "Large-scale nucleotide and protein multiple sequence alignment (MSA) skill and MCP tools powered by EasyMSA cloud routing, ReAlign-N refinement, billion-cell viewer links, and local aligners.",
+  "author": {
+    "name": "EasyMSA Team",
+    "url": "https://easymsa.cn/"
+  },
+  "homepage": "https://easymsa.cn/",
+  "repository": "https://github.com/malabz/easymsa-mcp",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Inspect my FASTA file and recommend the best multiple sequence alignment method",
+    "Align this large viral genome FASTA via EasyMSA and return the interactive viewer link",
+    "Summarize gap distribution, outliers, and conservation of my aligned FASTA"
+  ]
+}
