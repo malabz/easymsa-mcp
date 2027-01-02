@@ -20,6 +20,7 @@ from .discovery import (
     HALIGN_METHODS,
     TOOL_KEY,
     discover_tools,
+    halign_method_for_binary,
     install_hint,
     local_priority_order,
     resolve_auto_method,
@@ -30,9 +31,11 @@ from .models import PATTERNS, Pattern, validate_algorithm_params
 _RESIDUE_ERROR = "Aligner changed IDs or ungapped residues."
 
 
-def _local_method(method: str) -> str:
+def _local_method(method: str, tools: dict[str, str] | None = None) -> str:
     if method in HALIGN_METHODS:
-        return "halign3"
+        if tools and "halign" in tools:
+            return halign_method_for_binary(tools["halign"], requested=method)
+        return "halign5" if method == "halign" else method
     return "supermuscle" if method == "muscle5" else method
 
 
@@ -43,12 +46,14 @@ def select_method(method: str, recommended: str | None, protein: bool, tools: di
         if resolved is None:
             raise ValueError(install_hint(allowed[0]))
         return resolved
-    method = _local_method(method)
-    if method not in allowed:
+    if protein and (method in HALIGN_METHODS or _local_method(method) not in allowed):
         raise ValueError("Local protein alignment requires supermuscle, mafft, muscle or clustalo.")
-    if TOOL_KEY.get(method, method) not in tools:
+    resolved = _local_method(method, tools)
+    if resolved not in allowed and resolved not in HALIGN_METHODS:
+        raise ValueError("Local protein alignment requires supermuscle, mafft, muscle or clustalo.")
+    if TOOL_KEY.get(resolved, resolved) not in tools:
         raise ValueError(install_hint(method))
-    return method
+    return resolved
 
 
 def _mafft_options(n: int, params: dict) -> list[str]:
@@ -113,12 +118,36 @@ def build_command(
                     args.extend(["-gpu-device", str(params["gpu_device"])])
     elif method == "clustalo":
         args = ["-i", src, "-o", dest, "--outfmt=fasta", "--threads", t, "--force"]
-    elif method == "halign3":
+    elif method in HALIGN_METHODS:
         stem = Path(binary).stem.lower()
-        if suffix != ".jar" and ("halign5" in stem or "halign4" in stem):
+        h5_opts = {"msa_tool", "insertion_merge", "enable_wfa"}.intersection(params)
+        is_h5 = suffix != ".jar" and (
+            "halign5" in stem or (suffix == ".py" and method == "halign5" and bool(h5_opts))
+        )
+        if h5_opts and not is_h5:
+            raise ValueError(
+                "HAlign-5 options (msa_tool, insertion_merge, enable_wfa) require an halign5 executable."
+            )
+        if is_h5:
+            args = [
+                "--no-reference-output",
+                "-w",
+                "halign5_work",
+                "-i",
+                src,
+                "-o",
+                dest,
+                "-t",
+                t,
+            ]
+            if "msa_tool" in params:
+                args.extend(["--msa-tool", str(params["msa_tool"])])
+            if "insertion_merge" in params:
+                args.extend(["--insertion-merge", str(params["insertion_merge"])])
+            if params.get("enable_wfa"):
+                args.append("--enable-wfa")
+        elif suffix != ".jar" and "halign4" in stem:
             args = ["-i", src, "-o", dest, "-t", t]
-            if "halign5" in stem:
-                args.insert(0, "--no-reference-output")
         else:
             args = ["-t", t, "-o", dest, src]
     elif method == "fmalign2_mafft":
@@ -294,7 +323,7 @@ def run_local(
     algorithm_params: dict | None = None,
 ) -> dict:
     tools = discover_tools()
-    method = _local_method(method)
+    method = _local_method(method, tools)
     key = TOOL_KEY.get(method, method)
     if key not in tools:
         raise ValueError(install_hint(method))
@@ -311,7 +340,7 @@ def run_local(
     if input_path.resolve() == target.resolve():
         raise ValueError("Choose a different output directory to preserve the input.")
     with _scratch(output_dir) as work, temporary_index() as db:
-        allow_restore = not protein and method in ("halign3", "minipoa")
+        allow_restore = not protein and (method in HALIGN_METHODS or method == "minipoa")
         n, rna = _prepare(
             input_path,
             work,

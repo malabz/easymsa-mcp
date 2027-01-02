@@ -342,7 +342,7 @@ def test_manifests(manifest):
     if "mcpServers" in data:
         assert data["mcpServers"]["easymsa"]["command"] == "uvx"
     if manifest != "mcp_config.json":
-        assert data["name"] and data["version"] == __version__ == "0.1.2"
+        assert data["name"] and data["version"] == __version__ == "0.1.3"
     if manifest == "server.json":
         assert all(package["version"] == __version__ for package in data["packages"])
     if manifest == ".claude-plugin/plugin.json":

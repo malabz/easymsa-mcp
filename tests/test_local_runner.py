@@ -27,6 +27,7 @@ def local():
         ("mafft", "mafft"),
         ("muscle", "muscle"),
         ("clustalo", "clustalo"),
+        ("halign", "halign5"),
         ("halign", "halign3"),
         ("fmalign2", "fmalign2_mafft"),
         ("minipoa", "minipoa"),
@@ -92,24 +93,24 @@ def test_local_supermuscle_protein(tmp_path, fasta, binary):
     [
         ("mafft", True, ("supermuscle", "mafft", "muscle", "clustalo")),
         (
-            "halign3",
+            "halign5",
             False,
-            ("halign3", "minipoa", "fmalign2_mafft", "supermuscle", "mafft", "muscle", "clustalo"),
+            ("halign5", "minipoa", "fmalign2_mafft", "supermuscle", "mafft", "muscle", "clustalo"),
         ),
         (
             "fmalign2_mafft",
             False,
-            ("fmalign2_mafft", "halign3", "minipoa", "supermuscle", "mafft", "muscle", "clustalo"),
+            ("fmalign2_mafft", "halign5", "minipoa", "supermuscle", "mafft", "muscle", "clustalo"),
         ),
         (
             "minipoa",
             False,
-            ("minipoa", "supermuscle", "halign3", "fmalign2_mafft", "mafft", "muscle", "clustalo"),
+            ("minipoa", "supermuscle", "halign5", "fmalign2_mafft", "mafft", "muscle", "clustalo"),
         ),
         (
             "mafft",
             False,
-            ("mafft", "minipoa", "supermuscle", "halign3", "fmalign2_mafft", "muscle", "clustalo"),
+            ("mafft", "minipoa", "supermuscle", "halign5", "fmalign2_mafft", "muscle", "clustalo"),
         ),
     ],
 )
@@ -202,7 +203,7 @@ def test_inhouse_precedes_mafft_for_nucleotides(tmp_path, binary, fasta, size, t
     assert result["method"] == tool
     qc = json.loads(Path(result["report_path"]).read_text(encoding="utf-8"))["provenance"]["qc"]
     assert qc["inhouse_tool_available"] and qc["resolved_local_method"] == tool
-    expected = "halign3" if size == 10000 else "minipoa"
+    expected = "halign5" if size == 10000 else "minipoa"
     assert qc["recommended_method"] == expected
     assert qc["recommended_tool_available"] is (tool == expected)
     if tool == "supermuscle":
@@ -343,15 +344,21 @@ def test_mafft_modes(n, params, options):
         ("muscle", {"mode": "fast"}, "mode"),
         ("clustalo", {"mode": "auto"}, "mode"),
         ("halign3", {"gpu_device": 1}, "gpu_device"),
+        ("halign5", {"msa_tool": "muscle; rm -rf /"}, "msa_tool"),
+        ("halign5", {"insertion_merge": "invalid"}, "insertion_merge"),
+        ("halign5", {"enable_wfa": "yes"}, "enable_wfa"),
         ("fmalign2_mafft", {"maxiterate": 10}, "maxiterate"),
         ("minipoa", {"unknown": "flag"}, "unknown"),
     ],
 )
 def test_local_parameter_validation(tmp_path, binary, fasta, method, params, error):
     binary(
-        {"muscle5": "supermuscle", "halign3": "halign", "fmalign2_mafft": "fmalign2"}.get(
-            method, method
-        )
+        {
+            "muscle5": "supermuscle",
+            "halign3": "halign",
+            "halign5": "halign",
+            "fmalign2_mafft": "fmalign2",
+        }.get(method, method)
     )
     out = tmp_path / "new"
     result = run_msa(fasta("ACG", "ACA"), str(out), method=method, algorithm_params=params)
@@ -401,18 +408,24 @@ def test_local_realign(tmp_path, fasta, binary):
 
 
 @pytest.mark.parametrize(
-    "available", [("halign5", "halign4", "halign"), ("halign4", "halign"), ("halign",)]
+    "available,expected_gen",
+    [
+        (("halign5", "halign4", "halign"), "halign5"),
+        (("halign4", "halign"), "halign4"),
+        (("halign",), "halign3"),
+    ],
 )
-def test_halign_discovery_and_method_aliases(tmp_path, monkeypatch, available):
+def test_halign_discovery_and_method_aliases(tmp_path, monkeypatch, available, expected_gen):
     monkeypatch.delenv("EASYMSA_HALIGN_BIN")
     monkeypatch.setattr(
         discovery.shutil, "which", lambda name: str(tmp_path / name) if name in available else None
     )
     tools = discovery.discover_tools()
     assert tools == {"halign": str(tmp_path / available[0])}
+    assert resolve_auto_method("halign5", False, tools) == expected_gen
     for alias in ("halign", "halign3", "halign4", "halign5"):
-        assert local_priority_order(alias, False) == local_priority_order("halign3", False)
-        assert select_method(alias, "minipoa", False, tools) == "halign3"
+        assert local_priority_order(alias, False) == local_priority_order("halign5", False)
+        assert select_method(alias, "minipoa", False, tools) == expected_gen
         with pytest.raises(ValueError, match="protein"):
             select_method(alias, None, True, tools)
 
@@ -422,17 +435,75 @@ def test_halign_discovery_and_method_aliases(tmp_path, monkeypatch, available):
 )
 def test_halign_reference_flag_and_jar(binary):
     exe = f"/opt/conda/bin/{binary}"
-    cmd, stdout = build_command(exe, "halign3", 5, 2, "local_then_global")
+    cmd, stdout = build_command(exe, "halign5", 5, 2, "local_then_global")
     assert not stdout
     if binary.endswith(".jar"):
         assert cmd == ["java", "-jar", exe, "-t", "2", "-o", "result.fasta", "input.fasta"]
-    elif "halign5" in binary.lower() or "halign4" in binary.lower():
+    elif "halign5" in binary.lower():
         prefix = [sys.executable, exe] if binary.endswith(".py") else [exe]
-        extra = ["--no-reference-output"] if "halign5" in binary.lower() else []
-        assert cmd == [*prefix, *extra, "-i", "input.fasta", "-o", "result.fasta", "-t", "2"]
+        assert cmd == [
+            *prefix,
+            "--no-reference-output",
+            "-w",
+            "halign5_work",
+            "-i",
+            "input.fasta",
+            "-o",
+            "result.fasta",
+            "-t",
+            "2",
+        ]
+    elif "halign4" in binary.lower():
+        prefix = [sys.executable, exe] if binary.endswith(".py") else [exe]
+        assert cmd == [*prefix, "-i", "input.fasta", "-o", "result.fasta", "-t", "2"]
     else:
         prefix = [sys.executable, exe] if binary.endswith(".py") else [exe]
         assert cmd == [*prefix, "-t", "2", "-o", "result.fasta", "input.fasta"]
+
+
+def test_halign5_local_algorithm_params():
+    cmd, stdout = build_command(
+        "/opt/conda/bin/halign5",
+        "halign5",
+        10,
+        4,
+        "local_then_global",
+        protein=False,
+        algorithm_params={
+            "msa_tool": "minipoa",
+            "insertion_merge": "msa",
+            "enable_wfa": True,
+        },
+    )
+    assert not stdout
+    assert cmd == [
+        "/opt/conda/bin/halign5",
+        "--no-reference-output",
+        "-w",
+        "halign5_work",
+        "-i",
+        "input.fasta",
+        "-o",
+        "result.fasta",
+        "-t",
+        "4",
+        "--msa-tool",
+        "minipoa",
+        "--insertion-merge",
+        "msa",
+        "--enable-wfa",
+    ]
+    for older in ("/opt/conda/bin/halign4", "/opt/conda/bin/halign", "/opt/conda/bin/HAlign3.jar"):
+        with pytest.raises(ValueError, match="require an halign5 executable"):
+            build_command(
+                older,
+                "halign5",
+                10,
+                2,
+                "local_then_global",
+                protein=False,
+                algorithm_params={"msa_tool": "minipoa"},
+            )
 
 
 def test_discovery_skips_newer_glibc_elf_binary(tmp_path, monkeypatch):
@@ -480,7 +551,9 @@ else:
     source = fasta(a.lower(), b[:4] + ".-" + b[4:])
     result = run_msa(source, str(tmp_path / "job"), method=method)
     assert result["status"] == "completed", result
-    assert result["method"] == ("minipoa" if method == "minipoa" else "halign3")
+    assert result["method"] == (
+        "minipoa" if method == "minipoa" else ("halign5" if method == "halign" else method)
+    )
     rows = list(read_fasta(result["alignment_path"]))
     assert [r.id for r in rows] == ["row2", "row1"]
     assert [r.sequence for r in rows] == [

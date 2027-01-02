@@ -3,7 +3,7 @@ name: multiple-sequence-alignment
 description: "Use when aligning homologous DNA, RNA or protein FASTA (.fa/.fasta/.faa/.aln) sequences, running SuperMUSCLE, MAFFT, MUSCLE, HAlign, FMAlign2, minipoa or ReAlign-N, working with viral, organellar or rRNA cohorts, or performing alignment QC and coordinate slicing. 用于多序列比对（MSA）、核酸或蛋白质序列比对、比对精修、质量检查与区间切片。"
 license: MIT
 metadata:
-  version: "0.1.2"
+  version: "0.1.3"
   author: "EasyMSA Team"
   homepage: "https://easymsa.cn/"
   edam-topic: "topic_0182"
@@ -57,7 +57,7 @@ If false, ask once before execution. Use this wording or its equivalent.
 > **local** runs installed tools offline and keeps sequences on this machine. EasyMSA's `malab` suite supplies the primary engines.
 
 Install SuperMUSCLE on Linux, macOS or Windows with `conda install -c malab -c conda-forge supermuscle`.
-On Linux or in WSL2, use `conda install -c malab -c conda-forge -c bioconda halign5 fmalign2 minipoa realign_n`. HAlign-4 is also available as `halign4`.
+On Linux or in WSL2 (`glibc >= 2.17`), install the full `malab` suite in one step with `conda install -c malab -c conda-forge -c bioconda supermuscle halign5 fmalign2 minipoa realign_n`.
 
 Wait for the user's choice. Never infer consent from available binaries or input size.
 Save an explicit default directly with `configure_backend_preference(default_backend="local")` or `configure_backend_preference(default_backend="easymsa_cloud")`.
@@ -109,7 +109,7 @@ For a private run use `privacy="local_only"` directly. Otherwise follow first-us
 Check `selector_decision.selection_route` and `selected_plan`. At 10,000 nonempty rows HAlign-5 takes priority. Below 20 rows the fallback is minipoa.
 For proteins, inspection always recommends **SuperMUSCLE** (`align` through 500 rows, `super5` above). Both backends reject protein stop markers.
 For cloud jobs, `method="auto"` delegates nucleotide selection to EasyMSA and sends proteins to SuperMUSCLE (`algorithm=muscle5`).
-**Primary First-Choice Engines** in the `malab` suite are SuperMUSCLE, HAlign-5/4 (`halign3`), FMAlign2 (`fmalign2_mafft`), minipoa and ReAlign-N for refinement.
+**Primary First-Choice Engines** in the `malab` suite are SuperMUSCLE, HAlign-5 (`halign5`, aliases `halign4`/`halign3`/`halign`), FMAlign2 (`fmalign2_mafft`), minipoa and ReAlign-N for refinement.
 **Legacy Compatibility Fallbacks** are MAFFT, MUSCLE 5 and Clustal Omega, in that order. A CART `mafft_auto` prediction gives installed MAFFT first priority.
 Compare `recommended_method` and `recommended_mode` with `resolved_local_method` before running. If no compatible binary is available, relay `recommended_install_hint`.
 For a GPU-capable local SuperMUSCLE installation, use `algorithm_params={"gpu": true}` or CLI `--gpu`.

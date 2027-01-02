@@ -30,7 +30,7 @@ Read each row from left to right. Local `method="auto"` chooses the first instal
 | Inspection plan | `recommended_method` | First choice and in-house alternatives | Remaining legacy fallbacks |
 | --- | --- | --- | --- |
 | Protein | `supermuscle` | SuperMUSCLE | MAFFT → MUSCLE 5 → Clustal Omega |
-| `halign5` | `halign3` | HAlign → minipoa → FMAlign2 → SuperMUSCLE | MAFFT → MUSCLE 5 → Clustal Omega |
+| `halign5` | `halign5` | HAlign → minipoa → FMAlign2 → SuperMUSCLE | MAFFT → MUSCLE 5 → Clustal Omega |
 | `fmalign2_mafft` | `fmalign2_mafft` | FMAlign2 → HAlign → minipoa → SuperMUSCLE | MAFFT → MUSCLE 5 → Clustal Omega |
 | `minipoa` | `minipoa` | minipoa → SuperMUSCLE → HAlign → FMAlign2 | MAFFT → MUSCLE 5 → Clustal Omega |
 | `mafft_auto` | `mafft`, mode `auto` | MAFFT `--auto` → minipoa → SuperMUSCLE → HAlign → FMAlign2 | MUSCLE 5 → Clustal Omega |
@@ -50,7 +50,7 @@ If automatic selection uses a legacy engine in place of a recommended in-house o
 | minipoa | Yes | No | `conda install -c malab -c conda-forge minipoa` |
 | ReAlign-N | Yes | No | `conda install -c malab -c conda-forge -c bioconda realign_n` |
 
-Run the wrapper in the same environment. The aliases `halign`, `halign4` and `halign5` map to `halign3`. Discovery tries `halign5`, `halign4`, then `halign`. Set `EASYMSA_HALIGN_BIN` to pin an executable. For data approved for upload, `backend="easymsa_cloud"` provides the engines without local installation. Private runs stay local.
+Run the wrapper in the same environment. On Linux (`glibc >= 2.17`) or WSL2, install all five engines together via `conda install -c malab -c conda-forge -c bioconda supermuscle halign5 fmalign2 minipoa realign_n`. Discovery tries `halign5`, `halign4`, then `halign`, and local runs report the actual HAlign generation discovered (`halign5`, `halign4` or `halign3`), while cloud submissions map all HAlign aliases to `algorithm=halign3`. Local `halign5` also accepts `msa_tool` (`minipoa`, `mafft`, `clustalo`), `insertion_merge` (`reference`, `reference-guided`, `msa`, `external-msa`) and boolean `enable_wfa` in `algorithm_params`. Set `EASYMSA_HALIGN_BIN` to pin an executable. For data approved for upload, `backend="easymsa_cloud"` provides the engines without local installation. Private runs stay local.
 
 ## Interpreting the inspector
 

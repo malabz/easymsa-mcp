@@ -114,6 +114,7 @@ def test_cloud_protein_rejects_local_gpu_options(tmp_path, fasta, cloud, params)
         ("mafft", {"maxiterate": 1001}),
         ("minipoa", {"thread": False}),
         ("halign3", {"thread": -1}),
+        ("halign5", {"msa_tool": "minipoa"}),
     ],
 )
 def test_invalid_form_never_uploaded(tmp_path, fasta, cloud, algorithm, params):

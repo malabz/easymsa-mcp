@@ -41,15 +41,28 @@ DISPLAY_NAMES = {
 }
 
 
+def halign_method_for_binary(binary: str | Path, requested: str = "halign5") -> str:
+    """Report the actual HAlign generation discovered on disk instead of legacy halign3."""
+    path = Path(binary)
+    stem = path.stem.lower()
+    if path.suffix.lower() == ".jar" or stem in {"halign", "halign3"} or "halign3" in stem:
+        return "halign3"
+    if "halign5" in stem:
+        return "halign5"
+    if "halign4" in stem:
+        return "halign4"
+    return requested if requested in {"halign3", "halign4", "halign5"} else "halign5"
+
+
 def local_priority_order(recommended: str | None, protein: bool) -> tuple[str, ...]:
     """Rank compatible initial aligners. ReAlign-N is only used for refinement."""
     if protein:
         return PROTEIN_TOOLS
     if recommended in HALIGN_METHODS:
-        return ("halign3", "minipoa", "fmalign2_mafft", "supermuscle", *LEGACY_TOOLS)
+        return ("halign5", "minipoa", "fmalign2_mafft", "supermuscle", *LEGACY_TOOLS)
     if recommended == "fmalign2_mafft":
-        return ("fmalign2_mafft", "halign3", "minipoa", "supermuscle", *LEGACY_TOOLS)
-    default = ("minipoa", "supermuscle", "halign3", "fmalign2_mafft")
+        return ("fmalign2_mafft", "halign5", "minipoa", "supermuscle", *LEGACY_TOOLS)
+    default = ("minipoa", "supermuscle", "halign5", "fmalign2_mafft")
     if recommended == "mafft":
         # Honor an explicit CART mafft_auto leaf before trying in-house replacements.
         return ("mafft", *default, "muscle", "clustalo")
@@ -60,7 +73,10 @@ def resolve_auto_method(
     recommended: str | None, protein: bool, available_local_tools: Collection[str]
 ) -> str | None:
     for method in local_priority_order(recommended, protein):
-        if TOOL_KEY.get(method, method) in available_local_tools:
+        key = TOOL_KEY.get(method, method)
+        if key in available_local_tools:
+            if key == "halign" and isinstance(available_local_tools, dict):
+                return halign_method_for_binary(available_local_tools[key])
             return method
     return None
 

@@ -26,6 +26,8 @@ Stage = Literal["final", "initial", "refined"]
 Preprocess = Literal["audit", "filter"]
 Strictness = Literal["strict", "normal", "lenient"]
 PATTERNS = {"local_then_global": "1", "global_then_local": "2"}
+HALIGN_MSA_TOOLS = ("minipoa", "mafft", "clustalo")
+HALIGN_INSERTION_MERGES = ("reference", "reference-guided", "msa", "external-msa")
 
 
 def validate_algorithm_params(method: str, params: dict, *, local: bool) -> None:
@@ -40,6 +42,8 @@ def validate_algorithm_params(method: str, params: dict, *, local: bool) -> None
         modes = ("auto", "align", "super5")
         if local and method != "muscle":
             supported.update(("gpu", "gpu_device"))
+    elif local and method in ("halign", "halign3", "halign4", "halign5"):
+        supported.update(("msa_tool", "insertion_merge", "enable_wfa"))
     elif method == "realign_n":
         supported.clear()
 
@@ -67,6 +71,17 @@ def validate_algorithm_params(method: str, params: dict, *, local: bool) -> None
             raise ValueError("gpu_device must be a nonnegative integer.")
         if params.get("gpu") is False:
             raise ValueError("gpu_device cannot be set when gpu is False.")
+    if "msa_tool" in params and params["msa_tool"] not in HALIGN_MSA_TOOLS:
+        raise ValueError(
+            f"Unsupported HAlign-5 msa_tool. Choose one of {', '.join(HALIGN_MSA_TOOLS)}."
+        )
+    if "insertion_merge" in params and params["insertion_merge"] not in HALIGN_INSERTION_MERGES:
+        raise ValueError(
+            "Unsupported HAlign-5 insertion_merge. "
+            f"Choose one of {', '.join(HALIGN_INSERTION_MERGES)}."
+        )
+    if "enable_wfa" in params and not isinstance(params["enable_wfa"], bool):
+        raise ValueError("enable_wfa must be a boolean.")
 
 
 class JobCredentials(BaseModel):

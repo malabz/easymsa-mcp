@@ -132,7 +132,8 @@ Install the engines you need in the environment that runs the CLI or MCP server.
 | Platform | Engine | Command |
 | --- | --- | --- |
 | Linux, macOS, Windows | SuperMUSCLE | `conda install -c malab -c conda-forge supermuscle` |
-| Linux / WSL2 | HAlign-5 (or substitute `halign4`) | `conda install -c malab -c conda-forge -c bioconda halign5` |
+| Linux / WSL2 (`glibc >= 2.17`) | Full `malab` suite (all 5 engines) | `conda install -c malab -c conda-forge -c bioconda supermuscle halign5 fmalign2 minipoa realign_n` |
+| Linux / WSL2 | HAlign-5 (or `halign4`) | `conda install -c malab -c conda-forge -c bioconda halign5` |
 | Linux / WSL2 | FMAlign2 | `conda install -c malab -c conda-forge -c bioconda fmalign2` |
 | Linux / WSL2 | minipoa | `conda install -c malab -c conda-forge minipoa` |
 | Linux / WSL2 | ReAlign-N | `conda install -c malab -c conda-forge -c bioconda realign_n` |
@@ -152,7 +153,7 @@ easymsa-mcp align clean.faa.gz -o pair-run --backend local --method mafft --algo
 
 In `run_msa`, use `backend="local"`, `method="supermuscle"` and `algorithm_params={"gpu": true, "gpu_device": 1, "mode": "super5"}`. A device index alone enables the GPU. Omit both GPU options for CPU execution. The cloud accepts SuperMUSCLE `mode` and `thread` only.
 
-Local SuperMUSCLE (`muscle5` is an alias) and MUSCLE accept `auto`, `align` and `super5`. The automatic cutoffs are 500 and 1,000 rows respectively. MAFFT accepts `auto`, `fast`, `localpair` and `globalpair` with optional `maxiterate` and `reorder`. Every local alignment method accepts a positive `thread` in `algorithm_params`. Explicit `--threads` takes precedence. See the [algorithm guide](https://github.com/malabz/easymsa-mcp/blob/main/skills/multiple-sequence-alignment/references/algorithm-selection.md) for the defaults.
+Local SuperMUSCLE (`muscle5` is an alias) and MUSCLE accept `auto`, `align` and `super5`. The automatic cutoffs are 500 and 1,000 rows respectively. Local HAlign-5 (`halign5`) accepts `msa_tool` (`minipoa`, `mafft`, `clustalo`), `insertion_merge` (`reference`, `reference-guided`, `msa`, `external-msa`) and boolean `enable_wfa`. MAFFT accepts `auto`, `fast`, `localpair` and `globalpair` with optional `maxiterate` and `reorder`. Every local alignment method accepts a positive `thread` in `algorithm_params`. Explicit `--threads` takes precedence. See the [algorithm guide](https://github.com/malabz/easymsa-mcp/blob/main/skills/multiple-sequence-alignment/references/algorithm-selection.md) for the defaults.
 
 ## Tool reference
 
@@ -192,7 +193,7 @@ Read [the architecture](https://github.com/malabz/easymsa-mcp/blob/main/docs/ARC
 | `EASYMSA_MAFFT_BIN`, `EASYMSA_MUSCLE_BIN`, `EASYMSA_CLUSTALO_BIN` | Absolute executable overrides for MAFFT, MUSCLE 5 and Clustal Omega |
 | `EASYMSA_HALIGN_BIN`, `EASYMSA_FMALIGN2_BIN`, `EASYMSA_MINIPOA_BIN`, `EASYMSA_REALIGN_N_BIN` | Nucleotide aligners and ReAlign-N. An HAlign 3 JAR requires Java |
 
-Use executable paths without shell flags. The `halign`, `halign4` and `halign5` aliases map to `halign3`. Discovery prefers `halign5`, then `halign4`, then `halign`. Set `EASYMSA_HALIGN_BIN` to select a specific build. Keep `global_realignment` beside `realign_n` and make MAFFT available for refinement. Legacy FMAlign2 bundles need their adjacent `ext` directory. Optional compatibility tools are available via `conda install -c bioconda mafft muscle clustalo`.
+Use executable paths without shell flags. Discovery prefers `halign5`, then `halign4`, then `halign` (skipping ELF binaries built for a newer `glibc` than the host), and local reports record the discovered HAlign generation (`halign5`, `halign4` or `halign3`). Set `EASYMSA_HALIGN_BIN` to select a specific build. Keep `global_realignment` beside `realign_n` and make MAFFT available for refinement. Legacy FMAlign2 bundles need their adjacent `ext` directory. Optional compatibility tools are available via `conda install -c bioconda mafft muscle clustalo`.
 
 ## Development and citation
 
@@ -209,4 +210,4 @@ EasyMSA ships as a pure-Python `py3-none-any` wheel. On mainstream 64-bit Linux,
 
 HTTP tests use `httpx.MockTransport` and local tests launch Python fixture programs. Run `python tools/sync_skill.py` after editing shared QC, model data or the demo, then `python tools/sync_skill.py --check` to verify the embedded tree and portable copy.
 
-Cite **EasyMSA Team. EasyMSA MCP, version 0.1.2.** [Source repository](https://github.com/malabz/easymsa-mcp). Include the actual aligner, analysis parameters, version and [EasyMSA service](https://easymsa.cn/) when applicable. The wrapper and skill are [MIT licensed](https://github.com/malabz/easymsa-mcp/blob/main/LICENSE). External programs retain their own licenses.
+Cite **EasyMSA Team. EasyMSA MCP, version 0.1.3.** [Source repository](https://github.com/malabz/easymsa-mcp). Include the actual aligner, analysis parameters, version and [EasyMSA service](https://easymsa.cn/) when applicable. The wrapper and skill are [MIT licensed](https://github.com/malabz/easymsa-mcp/blob/main/LICENSE). External programs retain their own licenses.

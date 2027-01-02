@@ -308,7 +308,7 @@ def test_numpy_wheel_markers():
     assert {"supermuscle", "minipoa", "fmalign2", "realign-n"} <= set(project["keywords"])
     requirements = {r.name: r for r in map(Requirement, project["dependencies"])}
     numpy = requirements["numpy"]
-    assert project["version"] == "0.1.2"
+    assert project["version"] == "0.1.3"
     assert numpy.specifier == Requirement("numpy>=1.26,<3").specifier
     assert list(map(Requirement, project["optional-dependencies"]["fast"])) == [
         Requirement("numpy>=1.26,<3")

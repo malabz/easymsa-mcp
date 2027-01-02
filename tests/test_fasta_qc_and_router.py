@@ -209,7 +209,7 @@ def test_protein_hint_does_not_depend_on_distinctive_residues(fasta):
         ),
         (
             "halign5",
-            "halign3",
+            "halign5",
             (
                 246.0,
                 1.7554426642213128,
@@ -358,7 +358,7 @@ def test_real_large_file_and_reservoir(tmp_path):
     rows = ["AAAAA"] * 2000 + ["ACGTAC"] * 8000
     write_fasta(path, (Record(str(i), seq) for i, seq in enumerate(rows)))
     result = inspect_fasta(path)
-    assert result["recommended_method"] == "halign3"
+    assert result["recommended_method"] == "halign5"
     assert result["selector_decision"]["selection_route"] == "forced_n_gte_10000"
     features = result["selector_decision"]["features"]
     rng = random.Random(42)

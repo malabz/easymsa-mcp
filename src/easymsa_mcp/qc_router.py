@@ -195,6 +195,7 @@ def recommend_method(
     *,
     selector_features: dict[str, float] | None = None,
     platform: str | None = None,
+    local_tool_paths: dict[str, str] | None = None,
 ) -> dict:
     """Keep the cohort recommendation independent of installed local executables."""
     method = mode = decision = None
@@ -228,23 +229,22 @@ def recommend_method(
             reason = "EasyMSA CART decision tree selected MAFFT (--auto) for this cohort."
         else:
             method, label = {
-                "halign5": ("halign3", "HAlign-5 (method='halign3')"),
+                "halign5": ("halign5", "HAlign-5 (method='halign5')"),
                 "fmalign2_mafft": ("fmalign2_mafft", "FMAlign2 (method='fmalign2_mafft')"),
                 "minipoa": ("minipoa", "minipoa"),
             }[plan]
             reason = f"EasyMSA selector ({decision['selection_route']}) selected in-house {label}."
 
     inhouse = method in INHOUSE_METHODS
-    installed = bool(method and TOOL_KEY.get(method, method) in available_local_tools)
+    lookup = local_tool_paths if local_tool_paths is not None else available_local_tools
+    installed = bool(method and TOOL_KEY.get(method, method) in lookup)
     compatible = {"supermuscle"} if protein else set(INHOUSE_TOOLS) - {"realign_n"}
     return {
         "recommended_method": method,
         "recommended_mode": mode,
         "rationale": reason,
         "selector_decision": decision,
-        "resolved_local_method": (
-            resolve_auto_method(method, protein, available_local_tools) if method else None
-        ),
+        "resolved_local_method": (resolve_auto_method(method, protein, lookup) if method else None),
         "inhouse_recommended": inhouse,
         "recommended_tool_available": installed,
         "inhouse_tool_available": bool(method and compatible.intersection(available_local_tools)),
@@ -594,7 +594,8 @@ def inspect_fasta(input_path: str, sample_pairs: int = 200) -> dict:
     ambiguous = sum(counts[c] for c in ("BXZJ" if alphabet == "protein" else "RYSWKMBDHVN"))
     similarity = statistics.fmean(scores) if scores else None
     coding = bool(nt and n and cds >= n * 0.8)
-    tools = sorted(discover_tools())
+    discovered = discover_tools()
+    tools = sorted(discovered)
     pref = configure_backend_preference()
     warnings = []
     if alphabet in ("empty", "mixed_or_invalid"):
@@ -664,5 +665,6 @@ def inspect_fasta(input_path: str, sample_pairs: int = 200) -> dict:
             similarity,
             tuple(tools),
             selector_features=features,
+            local_tool_paths=discovered,
         ),
     }

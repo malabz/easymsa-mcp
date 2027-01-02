@@ -219,15 +219,28 @@ DISPLAY_NAMES = {
 }
 
 
+def halign_method_for_binary(binary: str | Path, requested: str = "halign5") -> str:
+    """Report the actual HAlign generation discovered on disk instead of legacy halign3."""
+    path = Path(binary)
+    stem = path.stem.lower()
+    if path.suffix.lower() == ".jar" or stem in {"halign", "halign3"} or "halign3" in stem:
+        return "halign3"
+    if "halign5" in stem:
+        return "halign5"
+    if "halign4" in stem:
+        return "halign4"
+    return requested if requested in {"halign3", "halign4", "halign5"} else "halign5"
+
+
 def local_priority_order(recommended: str | None, protein: bool) -> tuple[str, ...]:
     """Rank compatible initial aligners. ReAlign-N is only used for refinement."""
     if protein:
         return PROTEIN_TOOLS
     if recommended in HALIGN_METHODS:
-        return ("halign3", "minipoa", "fmalign2_mafft", "supermuscle", *LEGACY_TOOLS)
+        return ("halign5", "minipoa", "fmalign2_mafft", "supermuscle", *LEGACY_TOOLS)
     if recommended == "fmalign2_mafft":
-        return ("fmalign2_mafft", "halign3", "minipoa", "supermuscle", *LEGACY_TOOLS)
-    default = ("minipoa", "supermuscle", "halign3", "fmalign2_mafft")
+        return ("fmalign2_mafft", "halign5", "minipoa", "supermuscle", *LEGACY_TOOLS)
+    default = ("minipoa", "supermuscle", "halign5", "fmalign2_mafft")
     if recommended == "mafft":
         # Honor an explicit CART mafft_auto leaf before trying in-house replacements.
         return ("mafft", *default, "muscle", "clustalo")
@@ -238,7 +251,10 @@ def resolve_auto_method(
     recommended: str | None, protein: bool, available_local_tools: Collection[str]
 ) -> str | None:
     for method in local_priority_order(recommended, protein):
-        if TOOL_KEY.get(method, method) in available_local_tools:
+        key = TOOL_KEY.get(method, method)
+        if key in available_local_tools:
+            if key == "halign" and isinstance(available_local_tools, dict):
+                return halign_method_for_binary(available_local_tools[key])
             return method
     return None
 
@@ -656,6 +672,7 @@ def recommend_method(
     *,
     selector_features: dict[str, float] | None = None,
     platform: str | None = None,
+    local_tool_paths: dict[str, str] | None = None,
 ) -> dict:
     """Keep the cohort recommendation independent of installed local executables."""
     method = mode = decision = None
@@ -689,23 +706,22 @@ def recommend_method(
             reason = "EasyMSA CART decision tree selected MAFFT (--auto) for this cohort."
         else:
             method, label = {
-                "halign5": ("halign3", "HAlign-5 (method='halign3')"),
+                "halign5": ("halign5", "HAlign-5 (method='halign5')"),
                 "fmalign2_mafft": ("fmalign2_mafft", "FMAlign2 (method='fmalign2_mafft')"),
                 "minipoa": ("minipoa", "minipoa"),
             }[plan]
             reason = f"EasyMSA selector ({decision['selection_route']}) selected in-house {label}."
 
     inhouse = method in INHOUSE_METHODS
-    installed = bool(method and TOOL_KEY.get(method, method) in available_local_tools)
+    lookup = local_tool_paths if local_tool_paths is not None else available_local_tools
+    installed = bool(method and TOOL_KEY.get(method, method) in lookup)
     compatible = {"supermuscle"} if protein else set(INHOUSE_TOOLS) - {"realign_n"}
     return {
         "recommended_method": method,
         "recommended_mode": mode,
         "rationale": reason,
         "selector_decision": decision,
-        "resolved_local_method": (
-            resolve_auto_method(method, protein, available_local_tools) if method else None
-        ),
+        "resolved_local_method": (resolve_auto_method(method, protein, lookup) if method else None),
         "inhouse_recommended": inhouse,
         "recommended_tool_available": installed,
         "inhouse_tool_available": bool(method and compatible.intersection(available_local_tools)),
@@ -1055,7 +1071,8 @@ def inspect_fasta(input_path: str, sample_pairs: int = 200) -> dict:
     ambiguous = sum(counts[c] for c in ("BXZJ" if alphabet == "protein" else "RYSWKMBDHVN"))
     similarity = statistics.fmean(scores) if scores else None
     coding = bool(nt and n and cds >= n * 0.8)
-    tools = sorted(discover_tools())
+    discovered = discover_tools()
+    tools = sorted(discovered)
     pref = configure_backend_preference()
     warnings = []
     if alphabet in ("empty", "mixed_or_invalid"):
@@ -1125,6 +1142,7 @@ def inspect_fasta(input_path: str, sample_pairs: int = 200) -> dict:
             similarity,
             tuple(tools),
             selector_features=features,
+            local_tool_paths=discovered,
         ),
     }
 

@@ -143,7 +143,8 @@ requires `audit` and `normal`.
 | [SuperMUSCLE](https://github.com/pinglu-zhang/SuperMUSCLE) (`supermuscle` or `muscle5`) | `mode` accepts `auto`, `align` or `super5`. Auto uses `-align` through 500 rows and `-super5` above 500. Super5 adds `-amino` for proteins or `-nt` for nucleotides. |
 | `muscle` | Same modes, with a 1,000-row automatic cutoff and MUSCLE 5 argument syntax |
 | `mafft` | The CART `mafft_auto` plan defaults to `--auto`. Other MAFFT runs default to local pairs below 200 rows and `--auto` otherwise. Explicit modes are `auto`, `fast`, `localpair` and `globalpair`. Pair modes default to 1,000 iterations. Fast uses `--retree 2` and defaults to zero iterations. An explicit `maxiterate` (0–1,000) with omitted mode at 200 or more rows selects `--retree 2`. Boolean `reorder` enables `--reorder`. |
-| `clustalo`, `halign3`, `fmalign2_mafft`, `minipoa` | Only `thread` is accepted. `halign`, `halign4` and `halign5` alias `halign3`. |
+| `halign5` (aliases `halign`, `halign4`, `halign3`) | Local `halign5` passes `--no-reference-output -w halign5_work` and accepts `thread`, `msa_tool` (`minipoa`, `mafft`, `clustalo`), `insertion_merge` (`reference`, `reference-guided`, `msa`, `external-msa`) and boolean `enable_wfa`. Older `halign4` and `halign3` executables accept `thread` only, and local runs report the actual generation discovered. |
+| `clustalo`, `fmalign2_mafft`, `minipoa` | Only `thread` is accepted. |
 
 Local SuperMUSCLE accepts a boolean `gpu` and a nonnegative integer
 `gpu_device`. CLI `--gpu` and `--gpu-device 1` map to `-gpu` and

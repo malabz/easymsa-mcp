@@ -39,3 +39,68 @@ jobs:
           tests/test_fasta_prepare.py tests/test_alignment_stats.py tests/test_local_runner.py
       - name: Run standalone QC without site packages
         run: python -I -S skills/multiple-sequence-alignment/scripts/fasta_qc.py --demo --json
+
+  conda-malab-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: conda-incubator/setup-miniconda@v3
+        with:
+          miniforge-version: latest
+          activate-environment: easymsa-malab
+          python-version: "3.12"
+          channels: malab,conda-forge,bioconda
+          channel-priority: flexible
+      - name: Install real malab Conda suite and easymsa-mcp
+        shell: bash -el {0}
+        run: |
+          mamba install -y -c malab -c conda-forge -c bioconda supermuscle halign5 fmalign2 minipoa realign_n
+          python -m pip install -e .
+      - name: Run end-to-end smoke checks across all 5 real malab binaries
+        shell: bash -el {0}
+        run: |
+          python - <<'PY'
+          import os, random, tempfile
+          from pathlib import Path
+          from easymsa_mcp.discovery import discover_tools
+          from easymsa_mcp.fasta_stream import read_fasta
+          from easymsa_mcp.workflows import configure_backend_preference, run_msa
+
+          tools = discover_tools()
+          assert {"supermuscle", "halign", "fmalign2", "minipoa", "realign_n"} <= tools.keys(), tools
+          assert tools["halign"].endswith("/halign5"), tools["halign"]
+
+          with tempfile.TemporaryDirectory() as tmp:
+              work = Path(tmp)
+              os.environ["EASYMSA_CONFIG_PATH"] = str(work / "config.json")
+              configure_backend_preference("local")
+
+              prot = work / "prot.faa"
+              prot.write_text(">p1\nMKWVTFISLLFLFSSAYSRGVFRR\n>p2\nMKWVTFLSLLFLFSSAYSRGVFRR\n>p3\nMKWVTFISLLFLFSSAYSRGVF\n")
+              r_prot = run_msa(str(prot), str(work / "out_prot"), method="auto", threads=2)
+              assert r_prot["status"] == "completed" and r_prot["method"] == "supermuscle", r_prot
+
+              rna = work / "rna.fa"
+              rna.write_text(">r1\nACGUUACGRUGCCAUGACUCCUUAGUCUGAUU\n>r2\nACGUUACGYUGCCAUGACUCCUUAGUCUGAUU\n>r3\nACGUUACGAUGCCAUGACUCCUUAGUCU\n")
+              r_mp = run_msa(str(rna), str(work / "out_mp"), method="auto", threads=2)
+              assert r_mp["status"] == "completed" and r_mp["method"] == "minipoa", r_mp
+              assert "R" in next(read_fasta(r_mp["alignment_path"])).sequence
+
+              rng = random.Random(7)
+              base = "".join(rng.choice("ACGT") for _ in range(1200))
+              s2 = list(base); s2[300] = "R"; del s2[600:606]
+              s3 = list(base); s3[500] = "Y"; s3[800:800] = list("TTAA")
+              dna = work / "dna.fa"
+              dna.write_text(f">d1\n{base}\n>d2\n{''.join(s2)}\n>d3\n{''.join(s3)}\n")
+              r_h5 = run_msa(str(dna), str(work / "out_h5"), method="halign5", threads=2, algorithm_params={"msa_tool": "minipoa"})
+              assert r_h5["status"] == "completed" and r_h5["method"] == "halign5", r_h5
+              rows_h5 = list(read_fasta(r_h5["alignment_path"]))
+              assert len(rows_h5) == 3 and "R" in rows_h5[1].sequence and "Y" in rows_h5[2].sequence
+
+              s2[300] = "A" if base[300] != "A" else "G"
+              s3[500] = "C" if base[500] != "C" else "T"
+              clean = work / "clean.fa"
+              clean.write_text(f">s1\n{base}\n>s2\n{''.join(s2)}\n>s3\n{''.join(s3)}\n")
+              r_fm = run_msa(str(clean), str(work / "out_fm"), method="fmalign2_mafft", realign_enabled=True, threads=2)
+              assert r_fm["status"] == "completed" and r_fm["realignment"]["status"] == "completed", r_fm
+          PY
