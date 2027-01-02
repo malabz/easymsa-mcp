@@ -220,6 +220,118 @@ def _write_entry(
     zf.writestr(info, payload)
 
 
+def _write_skill_tree(zf: zipfile.ZipFile, prefix: str, workbuddy_skill: bytes) -> None:
+    _write_entry(zf, f"{prefix}/SKILL.md", workbuddy_skill)
+    for rel in BUNDLE_FILES:
+        src = SKILL_DIR / rel
+        raw = src.read_text(encoding="utf-8").replace("\r\n", "\n").encode("utf-8")
+        _write_entry(zf, f"{prefix}/{rel}", raw, executable=rel.endswith(".py"))
+
+
+def _build_connector_meta(version: str, *, mode: str) -> dict[str, object]:
+    if mode == "cloud":
+        return {
+            "name": "EasyMSA",
+            "name_zh": "EasyMSA 多序列比对",
+            "name_en": "EasyMSA",
+            "description": (
+                "Scalable DNA, RNA, and protein MSA with CART routing, "
+                "ReAlign-N refinement, and viewer links."
+            ),
+            "description_zh": (
+                "支持大规模核酸与蛋白质多序列比对（MSA）、CART 决策树自动选型、"
+                "ReAlign-N 精修与十亿格矩阵在线交互可视化。"
+            ),
+            "description_en": (
+                "Scalable DNA, RNA, and protein MSA with CART routing, "
+                "ReAlign-N refinement, and viewer links."
+            ),
+            "source": "easymsa",
+            "type": "mcp",
+            "version": version,
+            "minWorkbuddyVersion": "4.24.0",
+            "examples_zh": [
+                "使用 EasyMSA 对这些病毒基因组 DNA 序列自动选型比对，并返回在线交互视图链接",
+                "使用 SuperMUSCLE 对这组蛋白质 FASTA 序列进行多序列比对",
+                "使用 ReAlign-N 对已有比对结果进行精修，并预览指定区间",
+            ],
+            "examples_en": [
+                "Align these viral DNA FASTA sequences with EasyMSA auto-routing and return the viewer link",
+                "Align these protein FASTA sequences using SuperMUSCLE via EasyMSA",
+                "Refine this aligned FASTA with ReAlign-N and preview a target coordinate window",
+            ],
+        }
+    return {
+        "name": "EasyMSA Local",
+        "name_zh": "EasyMSA 科研本地版",
+        "name_en": "EasyMSA Local",
+        "description": (
+            "Hybrid local and cloud MSA for large local FASTA files, "
+            "in-house aligners, QC, and slicing."
+        ),
+        "description_zh": (
+            "面向科研工作区的本地+云端多序列比对 MCP：直读本地大 FASTA、"
+            "调用自研高速引擎，兼顾数据隐私与海量计算。"
+        ),
+        "description_en": (
+            "Hybrid local and cloud MSA for large local FASTA files, "
+            "in-house aligners, QC, and slicing."
+        ),
+        "source": "easymsa-local",
+        "type": "mcp",
+        "version": version,
+        "minWorkbuddyVersion": "4.24.0",
+        "examples_zh": [
+            "检查本地 FASTA 序列文件并用 CART 决策树自动推荐最合适的多序列比对算法",
+            "将本地大规模病毒基因组序列自动压缩提交到 EasyMSA 云端，并下载结果与可视化链接",
+            "使用本地隐私模式运行 SuperMUSCLE 或 HAlign-5，输出保守性统计与参考坐标切片",
+        ],
+        "examples_en": [
+            "Inspect my local FASTA file and recommend the best aligner with the CART decision tree",
+            "Submit a large local viral FASTA cohort to EasyMSA cloud and download aligned results",
+            "Run SuperMUSCLE or HAlign-5 locally in private mode with conservation QC and slicing",
+        ],
+    }
+
+
+def _build_connector_mcp(mode: str) -> dict[str, object]:
+    if mode == "cloud":
+        return {
+            "mcpServers": {
+                "easymsa": {
+                    "type": "streamableHttp",
+                    "url": "https://api.easymsa.cn/mcp",
+                    "timeout": 30000,
+                }
+            }
+        }
+    return {
+        "mcpServers": {
+            "easymsa-local": {
+                "type": "stdio",
+                "command": "uvx",
+                "args": ["easymsa-mcp"],
+            }
+        }
+    }
+
+
+def _write_connector_zip(
+    target: Path,
+    meta: dict[str, object],
+    mcp_config: dict[str, object],
+    icon_svg: bytes,
+    workbuddy_skill: bytes,
+) -> None:
+    meta_bytes = (json.dumps(meta, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    mcp_bytes = (json.dumps(mcp_config, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        _write_entry(zf, "connector-meta.json", meta_bytes)
+        _write_entry(zf, "mcp.json", mcp_bytes)
+        _write_entry(zf, "icon.svg", icon_svg)
+        _write_skill_tree(zf, "skills/multiple-sequence-alignment", workbuddy_skill)
+
+
 def build_bundle(out_dir: Path, refresh_repo_icon: bool = True) -> dict[str, str]:
     version = _read_version()
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -230,30 +342,39 @@ def build_bundle(out_dir: Path, refresh_repo_icon: bool = True) -> dict[str, str
 
     icon_out = out_dir / "easymsa-icon-512.png"
     icon_out.write_bytes(png_bytes)
+    icon_svg = SVG_ASSET.read_text(encoding="utf-8").replace("\r\n", "\n").encode("utf-8")
 
     canonical_skill = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
     workbuddy_skill = build_workbuddy_skill_markdown(canonical_skill, version).encode("utf-8")
 
     latest_zip = out_dir / "multiple-sequence-alignment-workbuddy.zip"
     versioned_zip = out_dir / f"multiple-sequence-alignment-workbuddy-v{version}.zip"
-
     for target in (latest_zip, versioned_zip):
         with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-            _write_entry(zf, "multiple-sequence-alignment/SKILL.md", workbuddy_skill)
-            for rel in BUNDLE_FILES:
-                src = SKILL_DIR / rel
-                raw = src.read_text(encoding="utf-8").replace("\r\n", "\n").encode("utf-8")
-                _write_entry(
-                    zf,
-                    f"multiple-sequence-alignment/{rel}",
-                    raw,
-                    executable=rel.endswith(".py"),
-                )
+            _write_skill_tree(zf, "multiple-sequence-alignment", workbuddy_skill)
+
+    cloud_zip = out_dir / "easymsa-workbuddy-connector-cloud.zip"
+    cloud_versioned_zip = out_dir / f"easymsa-workbuddy-connector-cloud-v{version}.zip"
+    cloud_meta = _build_connector_meta(version, mode="cloud")
+    cloud_mcp = _build_connector_mcp("cloud")
+    for target in (cloud_zip, cloud_versioned_zip):
+        _write_connector_zip(target, cloud_meta, cloud_mcp, icon_svg, workbuddy_skill)
+
+    local_zip = out_dir / "easymsa-workbuddy-connector-local.zip"
+    local_versioned_zip = out_dir / f"easymsa-workbuddy-connector-local-v{version}.zip"
+    local_meta = _build_connector_meta(version, mode="local")
+    local_mcp = _build_connector_mcp("local")
+    for target in (local_zip, local_versioned_zip):
+        _write_connector_zip(target, local_meta, local_mcp, icon_svg, workbuddy_skill)
 
     return {
         "version": version,
         "zip_path": str(latest_zip),
         "versioned_zip_path": str(versioned_zip),
+        "connector_cloud_zip_path": str(cloud_zip),
+        "connector_cloud_versioned_zip_path": str(cloud_versioned_zip),
+        "connector_local_zip_path": str(local_zip),
+        "connector_local_versioned_zip_path": str(local_versioned_zip),
         "icon_path": str(icon_out),
         "repo_icon_path": str(ICON_ASSET),
     }
@@ -261,14 +382,14 @@ def build_bundle(out_dir: Path, refresh_repo_icon: bool = True) -> dict[str, str
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Build Tencent WorkBuddy skill ZIP bundle and 512x512 icon"
+        description="Build Tencent WorkBuddy/Arscal Skill & Connector ZIP bundles and 512x512 icon"
     )
     parser.add_argument(
         "-o",
         "--out-dir",
         type=Path,
         default=ROOT / "dist",
-        help="Directory to write WorkBuddy ZIP bundles and 512x512 PNG icon (default: dist/)",
+        help="Directory to write WorkBuddy/Arscal ZIP bundles and 512x512 PNG icon (default: dist/)",
     )
     parser.add_argument(
         "--no-repo-icon",

@@ -401,3 +401,28 @@ def test_release_prep_and_workbuddy_bundle(tmp_path):
         assert meta["name"] == "multiple-sequence-alignment"
         assert meta["version"] == __version__
         assert meta["display_name"] and meta["description_zh"] and meta["examples_zh"]
+
+    for key, expected_source, expected_type in (
+        ("connector_cloud_zip_path", "easymsa", "streamableHttp"),
+        ("connector_local_zip_path", "easymsa-local", "stdio"),
+    ):
+        with zipfile.ZipFile(info[key]) as zf:
+            names = set(zf.namelist())
+            assert {
+                "connector-meta.json",
+                "mcp.json",
+                "icon.svg",
+                "skills/multiple-sequence-alignment/SKILL.md",
+                "skills/multiple-sequence-alignment/scripts/fasta_qc.py",
+            } <= names
+            c_meta = json.loads(zf.read("connector-meta.json").decode("utf-8"))
+            c_mcp = json.loads(zf.read("mcp.json").decode("utf-8"))
+            assert c_meta["source"] == expected_source
+            assert c_meta["type"] == "mcp" and "auth_mode" not in c_meta
+            assert c_meta["version"] == __version__
+            assert 20 <= len(c_meta["description_zh"]) <= 100
+            assert 20 <= len(c_meta["description_en"]) <= 100
+            assert len(c_meta["examples_zh"]) == 3 and len(c_meta["examples_en"]) == 3
+            servers = c_mcp["mcpServers"]
+            assert list(servers.keys()) == [expected_source]
+            assert servers[expected_source]["type"] == expected_type
