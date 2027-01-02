@@ -37,18 +37,40 @@ Read each row from left to right. Local `method="auto"` chooses the first instal
 
 `recommended_tool_available` checks the specific binary. `inhouse_tool_available` checks for any compatible in-house initial aligner. `resolved_local_method` previews the installed choice or returns `null`. ReAlign-N is reserved for nucleotide refinement. Explicit local methods require their own executable. A failed command stops the run.
 
+When running in `local` mode (`privacy="default"`) with `method="auto"`, if the recommended engine belongs to the `malab` suite and **no** compatible `malab` executable is installed locally (`inhouse_tool_available=false`), `run_msa` (and `refine_alignment` without `realign_n`) returns `status="inhouse_local_unavailable"` instead of silently falling back to MAFFT/MUSCLE/ClustalO. Follow this strict 4-step order:
+
+1. **Conda (`-c malab`)**: Install the prebuilt `malab` package if Conda/Mamba is convenient.
+2. **Build from GitHub source**: If Conda is unavailable or on an architecture without prebuilt Conda binaries (e.g. Intel macOS or ARM64 Linux), compile from source (table below) and set `EASYMSA_<TOOL>_BIN`.
+3. **Re-ask whether to run on `easymsa_cloud` (Recommended)**: If local `malab` execution is still unavailable, ask the user whether to run on remote `easymsa_cloud` (`backend="easymsa_cloud"`).
+4. **Legacy local fallback (last resort only)**: Only after Conda, source build, and `easymsa_cloud` are all declined or impossible, pass `allow_legacy_local_fallback=True` (CLI `--allow-legacy-local-fallback`) to permit MAFFT, MUSCLE 5 or Clustal Omega. (`privacy="local_only"` already rules out cloud transfer and allows offline legacy fallback when no `malab` binary is available.)
+
 If automatic selection uses a legacy engine in place of a recommended in-house one, `legacy_fallback_used` is true. A switch from a nucleotide specialist to SuperMUSCLE sets it to false. Both cases include `inhouse_recommended_method` and `promotion_notice`. Relay the advice separately from the Methods summary. Cloud `auto` still resolves the nucleotide method on the server. Record `algorithm.resolvedName` and any refinement fallback for the actual cloud run.
 
-## Cross-platform Conda installation (`-c malab`)
+## Installing `malab` engines: Conda first, then GitHub source build
 
-| Engine | Linux / WSL2 | Native macOS / Windows | Conda command |
+### 1. Cross-platform Conda installation (`-c malab`)
+
+| Engine | Linux / WSL2 (`glibc >= 2.17`) | Native macOS / Windows | Conda command |
 | --- | --- | --- | --- |
-| SuperMUSCLE | Yes | Yes | `conda install -c malab -c conda-forge supermuscle` |
+| SuperMUSCLE | Yes | Yes (`osx-arm64`, `win-64`) | `conda install -c malab -c conda-forge supermuscle` |
+| Full Linux `malab` suite | Yes | No | `conda install -c malab -c conda-forge -c bioconda supermuscle halign5 fmalign2 minipoa realign_n` |
 | HAlign-5 | Yes | No | `conda install -c malab -c conda-forge -c bioconda halign5` |
 | HAlign-4 | Yes | No | `conda install -c malab -c conda-forge -c bioconda halign4` |
 | FMAlign2 | Yes | No | `conda install -c malab -c conda-forge -c bioconda fmalign2` |
 | minipoa | Yes | No | `conda install -c malab -c conda-forge minipoa` |
 | ReAlign-N | Yes | No | `conda install -c malab -c conda-forge -c bioconda realign_n` |
+
+### 2. Building from GitHub source (no Conda or `sudo` required)
+
+When Conda is unavailable, restricted, or lacking a prebuilt binary for the host CPU/OS (such as Intel macOS, ARM64 Linux, or Windows MSYS2), clone the upstream repository, compile in user space, and either prepend the output directory to `PATH` or set the corresponding `EASYMSA_<TOOL>_BIN` variable:
+
+| Engine & supported source targets | Official GitHub repository | User-space build commands | Output binary & environment variable |
+| --- | --- | --- | --- |
+| **SuperMUSCLE**<br>Linux (CPU / CUDA 12), macOS (ARM64 & Intel with Homebrew `libomp`), Windows (MSYS2 UCRT64) | https://github.com/pinglu-zhang/SuperMUSCLE | `git clone https://github.com/pinglu-zhang/SuperMUSCLE.git && cd SuperMUSCLE`<br>• Linux/MSYS2 CPU: `make -j"$(nproc)" CPU_ONLY=1 PORTABLE=1` (drop `CPU_ONLY=1` with CUDA 12)<br>• macOS: `brew install libomp && make -j"$(sysctl -n hw.ncpu)" CPU_ONLY=1 PORTABLE=1` | `bin/supermuscle` (`.exe`)<br>`EASYMSA_SUPERMUSCLE_BIN` |
+| **HAlign-5**<br>Linux (C++20, CMake ≥ 3.28, OpenMP, zlib, libcurl; `minipoa` or `mafft` on `PATH`) | https://github.com/pinglu-zhang/HAlign-5 | `git clone https://github.com/pinglu-zhang/HAlign-5.git && cd HAlign-5 && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DHALIGN5_NATIVE_ARCH=OFF && cmake --build build --target halign5 -j 4` | `build/halign5`<br>`EASYMSA_HALIGN_BIN` |
+| **FMAlign2**<br>Linux & Windows MSYS2/MinGW (GCC ≥ 9, `make`; `mafft` on `PATH`) | https://github.com/malabz/FMAlign2 | `git clone https://github.com/malabz/FMAlign2.git && cd FMAlign2 && make -j && make install PREFIX="$HOME/.local"` | `$HOME/.local/bin/fmalign2`<br>`EASYMSA_FMALIGN2_BIN` |
+| **minipoa**<br>Linux (CMake ≥ 3.9, C11/C++11, zlib, OpenMP; auto-detects AVX2/SSE4.1) | https://github.com/NCl3-lhd/minipoa | `git clone https://github.com/NCl3-lhd/minipoa.git && cd minipoa && cmake -S . -B build && cmake --build build -j 4` | `build/bin/minipoa`<br>`EASYMSA_MINIPOA_BIN` |
+| **ReAlign-N**<br>Linux / WSL2 (GCC ≥ 9.4, `make`; `mafft` on `PATH`) | https://github.com/malabz/ReAlign-N | `git clone https://github.com/malabz/ReAlign-N.git && cd ReAlign-N && make && make -C src/global_realignment && cp src/global_realignment/bin/Release/global_realignment .` | `./realign_n` (keep `global_realignment` beside it)<br>`EASYMSA_REALIGN_N_BIN` |
 
 Run the wrapper in the same environment. On Linux (`glibc >= 2.17`) or WSL2, install all five engines together via `conda install -c malab -c conda-forge -c bioconda supermuscle halign5 fmalign2 minipoa realign_n`. Discovery tries `halign5`, `halign4`, then `halign`, and local runs report the actual HAlign generation discovered (`halign5`, `halign4` or `halign3`), while cloud submissions map all HAlign aliases to `algorithm=halign3`. Local `halign5` also accepts `msa_tool` (`minipoa`, `mafft`, `clustalo`), `insertion_merge` (`reference`, `reference-guided`, `msa`, `external-msa`) and boolean `enable_wfa` in `algorithm_params`. Set `EASYMSA_HALIGN_BIN` to pin an executable. For data approved for upload, `backend="easymsa_cloud"` provides the engines without local installation. Private runs stay local.
 

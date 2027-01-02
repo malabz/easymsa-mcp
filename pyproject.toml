@@ -1,6 +1,6 @@
 [project]
 name = "easymsa-mcp"
-version = "0.1.3"
+version = "0.1.4"
 description = "MCP server and Agent Skill for large-scale nucleotide and protein multiple sequence alignment powered by EasyMSA and local aligners."
 readme = "README.md"
 license = "MIT"

@@ -95,7 +95,7 @@ def remote(cloud, tmp_path):
 
 
 def test_repeat_run_preserves_completed_bundle(tmp_path, binary, fasta, capsys, monkeypatch):
-    binary()
+    binary("supermuscle")
     path = fasta("ACG", "ACGT")
     directory = tmp_path / "results"
     directory.mkdir()
@@ -529,7 +529,7 @@ def test_noninteractive_guide_and_inspect(tmp_path, fasta, monkeypatch, capsys):
 def test_tty_local_selection_runs_once_and_json_never_prompts(
     tmp_path, binary, fasta, capsys, monkeypatch
 ):
-    binary()
+    binary("supermuscle")
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     answers = iter(["2"])
     monkeypatch.setattr("builtins.input", lambda prompt: next(answers))
@@ -615,7 +615,7 @@ def test_wait_progress_only_on_human_tty(tmp_path, remote, capsys, monkeypatch, 
 def test_concurrent_local_runs_publish_one_consistent_bundle(
     tmp_path, fasta, binary, monkeypatch, winner
 ):
-    binary()
+    binary("supermuscle")
     binary("realign_n")
     sources = {
         "dna": fasta("ACGT", "TCGT", name="dna.fa"),
@@ -655,7 +655,7 @@ def test_concurrent_local_runs_publish_one_consistent_bundle(
             release.set()
         result = running.result(timeout=20)
     assert result["status"] == "completed" and not marker.exists()
-    assert stages == (["mafft", "realign_n"] if winner == "dna" else ["mafft"])
+    assert stages == (["supermuscle", "realign_n"] if winner == "dna" else ["supermuscle"])
     report = read_json(directory / "alignment_report.json")
     source = Path(sources[winner])
     output = directory / "aligned.fasta"
@@ -1041,7 +1041,7 @@ def test_protein_stops_are_diagnosed_before_any_backend(
 def test_configured_local_script_replays_without_any_config(
     tmp_path, fasta, binary, monkeypatch, tool
 ):
-    binary("mafft" if tool is run_msa else "realign_n")
+    binary("supermuscle" if tool is run_msa else "realign_n")
     configure_backend_preference("local")
     source = fasta("ACG", "ATG", name="original ' sample.fa")
     result = tool(source, str(tmp_path / "configured run"))

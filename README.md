@@ -8,8 +8,8 @@ Inspect, prepare, align, refine and audit homologous FASTA files through eight M
 
 | Backend | What happens to the data | When to use it |
 | --- | --- | --- |
-| `easymsa_cloud` | Uploads nucleotide or protein FASTA to [EasyMSA](https://easymsa.cn/) (`https://api.easymsa.cn`). Returns an interactive viewer link and downloads results | Public or approved DNA/RNA cohorts (HAlign, FMAlign2, minipoa, MAFFT, ReAlign-N) and protein cohorts ([SuperMUSCLE](https://github.com/pinglu-zhang/SuperMUSCLE)) without local installation |
-| `local` | Invokes an installed executable on the server machine without uploading sequences | Confidential data or offline analysis with SuperMUSCLE, HAlign-5/4, FMAlign2, minipoa and ReAlign-N |
+| `easymsa_cloud` *(Recommended)* | Uploads nucleotide or protein FASTA to [EasyMSA](https://easymsa.cn/) (`https://api.easymsa.cn`). Returns an interactive viewer link and downloads results | Default choice for DNA/RNA cohorts (HAlign-5, FMAlign2, minipoa, MAFFT, ReAlign-N) and protein cohorts ([SuperMUSCLE](https://github.com/pinglu-zhang/SuperMUSCLE)) without local installation |
+| `local` | Invokes an installed executable on the server machine without uploading sequences | Confidential data or offline analysis with SuperMUSCLE, HAlign-5/4, FMAlign2, minipoa and ReAlign-N (via Conda or GitHub source build) |
 
 ## Quick start
 
@@ -138,9 +138,17 @@ Install the engines you need in the environment that runs the CLI or MCP server.
 | Linux / WSL2 | minipoa | `conda install -c malab -c conda-forge minipoa` |
 | Linux / WSL2 | ReAlign-N | `conda install -c malab -c conda-forge -c bioconda realign_n` |
 
-The nucleotide specialists currently have Linux-only Conda packages. Windows users can run the wrapper and aligners together inside WSL2. For approved uploads, `easymsa_cloud` runs them without local installation.
+The nucleotide specialists currently have Linux-only Conda packages. Windows users can run the wrapper and aligners together inside WSL2, or use `easymsa_cloud` with zero setup.
 
-Compare `recommended_method` with `resolved_local_method` to see what local `auto` will run. It tries compatible in-house aligners before MAFFT, MUSCLE 5 and Clustal Omega. The exception is a `mafft_auto` tree prediction, which runs installed MAFFT with `--auto` first. ReAlign-N handles refinement only. When a legacy aligner replaces the recommendation, the CLI and `report.md` show the installation advice from `promotion_notice`. A local run never uploads data automatically.
+If Conda is unavailable or inconvenient, build any `malab` engine directly from source without `sudo` and set `EASYMSA_<TOOL>_BIN` (or add to `PATH`):
+
+- **SuperMUSCLE** (Linux / macOS ARM64 & Intel / Windows MSYS2): `git clone https://github.com/pinglu-zhang/SuperMUSCLE.git && cd SuperMUSCLE && make -j CPU_ONLY=1 PORTABLE=1` → `bin/supermuscle` (`EASYMSA_SUPERMUSCLE_BIN`)
+- **HAlign-5** (Linux, CMake ≥ 3.28): `git clone https://github.com/pinglu-zhang/HAlign-5.git && cd HAlign-5 && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DHALIGN5_NATIVE_ARCH=OFF && cmake --build build --target halign5 -j 4` → `build/halign5` (`EASYMSA_HALIGN_BIN`)
+- **FMAlign2** (Linux / Windows MSYS2): `git clone https://github.com/malabz/FMAlign2.git && cd FMAlign2 && make -j && make install PREFIX="$HOME/.local"` → `$HOME/.local/bin/fmalign2` (`EASYMSA_FMALIGN2_BIN`)
+- **minipoa** (Linux, CMake): `git clone https://github.com/NCl3-lhd/minipoa.git && cd minipoa && cmake -S . -B build && cmake --build build -j 4` → `build/bin/minipoa` (`EASYMSA_MINIPOA_BIN`)
+- **ReAlign-N** (Linux / WSL2): `git clone https://github.com/malabz/ReAlign-N.git && cd ReAlign-N && make && make -C src/global_realignment && cp src/global_realignment/bin/Release/global_realignment .` → `./realign_n` (`EASYMSA_REALIGN_N_BIN`)
+
+Compare `recommended_method` with `resolved_local_method` to see what local `auto` will run. When `local` mode has no compatible `malab` binary installed (and `privacy != "local_only"`), `run_msa` / `refine_alignment` return `status="inhouse_local_unavailable"` so an agent or user can install via Conda/source or switch the run to `easymsa_cloud` before falling back; pass `--allow-legacy-local-fallback` (`allow_legacy_local_fallback=True`) only as a last resort when Conda, source build, and `easymsa_cloud` are all ruled out. A local run never uploads data without explicit user approval.
 
 ### Local algorithm options
 
@@ -210,4 +218,4 @@ EasyMSA ships as a pure-Python `py3-none-any` wheel. On mainstream 64-bit Linux,
 
 HTTP tests use `httpx.MockTransport` and local tests launch Python fixture programs. Run `python tools/sync_skill.py` after editing shared QC, model data or the demo, then `python tools/sync_skill.py --check` to verify the embedded tree and portable copy.
 
-Cite **EasyMSA Team. EasyMSA MCP, version 0.1.3.** [Source repository](https://github.com/malabz/easymsa-mcp). Include the actual aligner, analysis parameters, version and [EasyMSA service](https://easymsa.cn/) when applicable. The wrapper and skill are [MIT licensed](https://github.com/malabz/easymsa-mcp/blob/main/LICENSE). External programs retain their own licenses.
+Cite **EasyMSA Team. EasyMSA MCP, version 0.1.4.** [Source repository](https://github.com/malabz/easymsa-mcp). Include the actual aligner, analysis parameters, version and [EasyMSA service](https://easymsa.cn/) when applicable. The wrapper and skill are [MIT licensed](https://github.com/malabz/easymsa-mcp/blob/main/LICENSE). External programs retain their own licenses.

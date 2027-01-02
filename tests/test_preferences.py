@@ -21,6 +21,8 @@ def test_first_use_blocks_before_reading_input(tool, backend, tmp_path, binary):
     result = tool("missing.fa", str(tmp_path / "job"), backend=backend)
     assert result["status"] == "preference_required"
     assert result["configured"] is False
+    assert result["recommended_backend"] == "easymsa_cloud"
+    assert result["options"]["easymsa_cloud"].startswith("(Recommended)")
     assert "ONCE" in result["action_required"]
     assert set(result["options"]) == {"easymsa_cloud", "local"}
     assert result["available_local_tools"] == ["mafft"]
@@ -41,7 +43,7 @@ def test_config_persists_and_reset(fasta, tmp_path, binary):
     assert saved == {"default_backend": "local", "configured_at": chosen["configured_at"]}
     assert datetime.fromisoformat(saved["configured_at"].replace("Z", "+00:00")).tzinfo
     assert inspect_fasta(path)["preference_status"]["default_backend"] == "local"
-    binary()
+    binary("supermuscle")
     binary("realign_n")
     for i, fn in enumerate((run_msa, run_msa, refine_alignment)):
         result = fn(path, str(tmp_path / f"job{i}"))
@@ -53,7 +55,7 @@ def test_config_persists_and_reset(fasta, tmp_path, binary):
 
 def test_combined_opt_in_and_one_off_override(tmp_path, cloud, binary, fasta):
     path = fasta("ACGT", "ACGA")
-    binary()
+    binary("supermuscle")
     cloud(lambda req: httpx.Response(202, json={"jobId": "abc", "token": "secret"}))
     assert (
         run_msa(path, str(tmp_path), save_preference_and_run=True)["status"]

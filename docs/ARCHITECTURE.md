@@ -118,8 +118,13 @@ description after each ID.
 and PATH. Inspection and execution share the local priority order. Protein
 inspection always recommends SuperMUSCLE. Local selection tries compatible
 in-house aligners before legacy engines, with first priority for an explicit
-CART `mafft_auto` prediction. A switch to a legacy engine or from a nucleotide
-specialist to SuperMUSCLE produces `promotion_notice` outside the Methods summary.
+CART `mafft_auto` prediction. With default privacy, when no compatible `malab`
+executable is available locally for an in-house recommendation, `run_msa` and
+`refine_alignment` pause with `inhouse_local_unavailable` (offering Conda,
+GitHub source build, or switching to `easymsa_cloud`) unless
+`allow_legacy_local_fallback=True` is explicitly supplied. A switch to a legacy
+engine or from a nucleotide specialist to SuperMUSCLE produces
+`promotion_notice` outside the Methods summary.
 
 [local_runner.py](../src/easymsa_mcp/local_runner.py) launches an argument list with `shell=False`
 in a temporary directory under the job directory. It substitutes unique

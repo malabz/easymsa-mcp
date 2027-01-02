@@ -145,7 +145,7 @@ def test_cli_all_commands(capsys, tmp_path, fasta, binary):
         return json.loads(capsys.readouterr().out)
 
     path = fasta("ACGT", "ACG-")
-    binary()
+    binary("supermuscle")
     binary("realign_n")
     assert run("inspect", "--demo")["n"] == 12
     assert run("inspect", path)["has_gaps"]
@@ -234,7 +234,7 @@ def test_align_cli_gpu_merge(tmp_path, binary, fasta, capsys):
 
 
 def test_cli_prompts_only_once(tmp_path, monkeypatch, binary, fasta):
-    binary()
+    binary("supermuscle")
     answers = iter(["local"])
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr("builtins.input", lambda question: next(answers))
@@ -342,7 +342,7 @@ def test_manifests(manifest):
     if "mcpServers" in data:
         assert data["mcpServers"]["easymsa"]["command"] == "uvx"
     if manifest != "mcp_config.json":
-        assert data["name"] and data["version"] == __version__ == "0.1.3"
+        assert data["name"] and data["version"] == __version__ == "0.1.4"
     if manifest == "server.json":
         assert all(package["version"] == __version__ for package in data["packages"])
     if manifest == ".claude-plugin/plugin.json":

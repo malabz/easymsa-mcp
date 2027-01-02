@@ -21,9 +21,11 @@ from .discovery import (
     HALIGN_METHODS,
     INHOUSE_METHODS,
     LEGACY_METHODS,
+    LEGACY_TOOLS,
     TOOL_KEY,
     discover_tools,
     install_hint,
+    source_build_hint,
 )
 from .fasta_prepare import check_protein_stops, prepare_fasta
 from .fasta_stream import read_fasta
@@ -74,13 +76,64 @@ def preference_required(preference: dict) -> dict:
     return {
         "status": "preference_required",
         "configured": False,
+        "recommended_backend": "easymsa_cloud",
         "config_path": preference["config_path"],
         "available_local_tools": sorted(discover_tools()),
         "options": {
-            "easymsa_cloud": f"Run nucleotide (HAlign/FMAlign2/minipoa/MAFFT/ReAlign-N) and protein (SuperMUSCLE) alignments on {settings.frontend_base_url} (API: {settings.api_base_url}) with auto-compressed upload and billion-cell interactive browser viewer.",
-            "local": "Run offline with installed EasyMSA tools (SuperMUSCLE, HAlign-5/4, FMAlign2, minipoa, ReAlign-N) or legacy MAFFT, MUSCLE 5 and Clustal Omega, without uploading sequences.",
+            "easymsa_cloud": f"(Recommended) Run nucleotide (HAlign-5/FMAlign2/minipoa/MAFFT/ReAlign-N) and protein (SuperMUSCLE) alignments on {settings.frontend_base_url} (API: {settings.api_base_url}) with auto-compressed upload, CART decision tree routing, and billion-cell interactive browser viewer — zero local setup required.",
+            "local": "Run offline with installed EasyMSA tools (SuperMUSCLE, HAlign-5/4, FMAlign2, minipoa, ReAlign-N via Conda or GitHub source build) or last-resort legacy fallbacks without uploading sequences.",
         },
-        "action_required": "Ask the user ONCE which default backend they prefer ('easymsa_cloud' or 'local'), call configure_backend_preference(default_backend=...), and then re-run this tool. Future runs will use their saved choice automatically without asking again.",
+        "action_required": "Ask the user ONCE which default backend they prefer — recommending 'easymsa_cloud' first ('easymsa_cloud' or 'local') — call configure_backend_preference(default_backend=...), and then re-run this tool. Future runs will use their saved choice automatically without asking again.",
+    }
+
+
+def inhouse_local_unavailable(
+    recommended: str,
+    discovered: dict[str, str],
+    *,
+    protein: bool,
+) -> dict:
+    key = TOOL_KEY.get(recommended, recommended)
+    display = DISPLAY_NAMES.get(key, recommended)
+    legacy = [] if recommended == "realign_n" else [m for m in LEGACY_TOOLS if m in discovered]
+    conda_hint = install_hint(recommended)
+    src_hint = source_build_hint(recommended)
+    options = {
+        "easymsa_cloud": (
+            f"(Recommended) Run this job on remote EasyMSA Cloud ({Settings().frontend_base_url}) "
+            f"to execute genuine '{display}' with zero local installation (pass backend='easymsa_cloud', "
+            "or call configure_backend_preference('easymsa_cloud') to switch future defaults)."
+        ),
+        "install_conda": conda_hint,
+        "install_source": src_hint,
+    }
+    if legacy:
+        options["legacy_local_fallback"] = (
+            "Last resort only (if Conda, source build, and remote easymsa_cloud are all declined): "
+            f"re-run with allow_legacy_local_fallback=True (CLI: --allow-legacy-local-fallback) to use local '{legacy[0]}'."
+        )
+    return {
+        "status": "inhouse_local_unavailable",
+        "recommended_backend": "easymsa_cloud",
+        "recommended_method": recommended,
+        "available_local_tools": sorted(discovered),
+        "available_legacy_fallbacks": legacy,
+        "conda_install_hint": conda_hint,
+        "source_build_hint": src_hint,
+        "options": options,
+        "action_required": (
+            f"EasyMSA's in-house engine '{display}' is not installed locally. Do NOT silently downgrade to legacy tools. "
+            "Follow this order: (1) install via Conda ('-c malab') if convenient; "
+            f"(2) otherwise compile from GitHub source and set EASYMSA_{key.upper()}_BIN; "
+            "(3) if local installation/compilation cannot run our software, ASK THE USER AGAIN whether to run on remote "
+            "'easymsa_cloud' (pass backend='easymsa_cloud'); "
+            "(4) ONLY if Conda, source build, and remote 'easymsa_cloud' are all ruled out"
+            + (
+                f", re-run with allow_legacy_local_fallback=True to use legacy '{legacy[0]}'."
+                if legacy
+                else ", report that no compatible local aligner is installed."
+            )
+        ),
     }
 
 
@@ -170,6 +223,7 @@ def _execute(
     job_name: str | None,
     decompress_fasta: bool,
     allow_protein_local_fallback: bool = False,
+    allow_legacy_local_fallback: bool = False,
     preprocess_mode: Preprocess = "audit",
     preprocess_strictness: Strictness = "normal",
     algorithm_params: dict | None = None,
@@ -197,6 +251,13 @@ def _execute(
     path = Path(input_path).expanduser().absolute()
     directory = Path(output_dir).expanduser().absolute()
     _check_output(path, directory)
+    if (directory / RUN_LOCK).exists():
+        raise ValueError(
+            f"Another alignment or refinement is currently running in '{directory}'. "
+            "Choose a separate output directory."
+        )
+    if (directory / SUBMIT_LOCK).exists():
+        raise ValueError("Another submission has reserved this directory. Check its job status.")
     if active == "easymsa_cloud" and {"gpu", "gpu_device"}.intersection(algorithm_params or {}):
         raise ValueError(
             "GPU options ('gpu' / 'gpu_device') are only supported for local SuperMUSCLE "
@@ -233,12 +294,26 @@ def _execute(
                 }
         else:
             method = "muscle5"
+    if active == "local" and refine:
+        discovered = discover_tools()
+        if "realign_n" not in discovered and privacy != "local_only":
+            validate_realign_input(path, trial_limits=False)
+            return inhouse_local_unavailable("realign_n", discovered, protein=False)
     if active == "local" and not refine:
         if preprocess_mode != "audit" or preprocess_strictness != "normal":
             raise ValueError(
                 "Local alignment requires preprocess_mode='audit' and preprocess_strictness='normal'."
             )
-        method = select_method(method, report.recommended_method, protein, discover_tools())
+        discovered = discover_tools()
+        if (
+            privacy != "local_only"
+            and requested_method == "auto"
+            and report.recommended_method in INHOUSE_METHODS
+            and not qc.get("inhouse_tool_available")
+            and not allow_legacy_local_fallback
+        ):
+            return inhouse_local_unavailable(report.recommended_method, discovered, protein=protein)
+        method = select_method(method, report.recommended_method, protein, discovered)
         if (
             requested_method == "auto"
             and method == report.recommended_method == "mafft"
@@ -368,6 +443,7 @@ def run_msa(
     max_wait_seconds: float = 120,
     save_preference_and_run: bool = False,
     allow_protein_local_fallback: bool = True,
+    allow_legacy_local_fallback: bool = False,
     privacy: Privacy = "default",
     job_name: str | None = None,
     preprocess_mode: Preprocess = "audit",

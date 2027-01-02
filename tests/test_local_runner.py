@@ -170,7 +170,16 @@ def test_local_auto_legacy_notice(tmp_path, binary, fasta, sequences, tool, reco
     assert info["resolved_local_method"] == tool
     assert info["recommended_method"] == recommended
     assert not info["inhouse_tool_available"] and not info["recommended_tool_available"]
-    result = run_msa(source, str(tmp_path / "job"))
+    assert "github.com" in info["recommended_source_hint"]
+    blocked = run_msa(source, str(tmp_path / "job"))
+    assert blocked["status"] == "inhouse_local_unavailable"
+    assert blocked["recommended_backend"] == "easymsa_cloud"
+    assert blocked["recommended_method"] == recommended
+    assert blocked["available_legacy_fallbacks"] == [tool]
+    assert "conda install -c malab" in blocked["conda_install_hint"]
+    assert "github.com" in blocked["source_build_hint"]
+    assert not (tmp_path / "job").exists()
+    result = run_msa(source, str(tmp_path / "job"), allow_legacy_local_fallback=True)
     assert result["method"] == tool and result["legacy_fallback_used"] is True
     assert result["inhouse_recommended_method"] == recommended
     notice = result["promotion_notice"]
@@ -185,12 +194,37 @@ def test_local_auto_legacy_notice(tmp_path, binary, fasta, sequences, tool, reco
     assert "conda" not in methods and notice not in methods
 
 
-def test_human_cli_shows_recommendation(tmp_path, binary, fasta, capsys):
+def test_human_cli_shows_recommendation(tmp_path, binary, fasta, capsys, cloud, monkeypatch):
     binary("mafft")
-    assert cli.main(["align", fasta("MFE", "MFK"), "-o", str(tmp_path / "job")]) == 0
+    prot = fasta("MFE", "MFK")
+    assert cli.main(["align", prot, "-o", str(tmp_path / "blocked")]) == 2
+    blocked_out = capsys.readouterr().out
+    assert "inhouse_local_unavailable" in blocked_out and "--backend easymsa_cloud" in blocked_out
+    assert "--allow-legacy-local-fallback" in blocked_out and "github.com" in blocked_out
+    assert (
+        cli.main(["align", prot, "-o", str(tmp_path / "job"), "--allow-legacy-local-fallback"]) == 0
+    )
     output = capsys.readouterr().out
     assert "Promotion notice" in output and "legacy aligner 'mafft'" in output
     assert "conda install -c malab -c conda-forge supermuscle" in output
+
+    # Interactive TTY re-ask: user picks 1 (easymsa_cloud) when local lacks malab tools
+    import httpx
+
+    cloud(lambda req: httpx.Response(202, json={"jobId": "cloud-1", "token": "tok-1"}))
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    answers = iter(["1"])
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
+    assert cli.main(["align", prot, "-o", str(tmp_path / "cloud_run"), "--no-wait"]) == 0
+    capsys.readouterr()
+    assert (tmp_path / "cloud_run" / "easymsa_job.json").is_file()
+    assert configure_backend_preference()["default_backend"] == "local"
+
+    # refine_alignment without local realign_n also pauses to offer easymsa_cloud / source build
+    ref_gate = refine_alignment(fasta("ACGT", "ACG-"), str(tmp_path / "ref_gate"))
+    assert ref_gate["status"] == "inhouse_local_unavailable"
+    assert ref_gate["recommended_method"] == "realign_n"
+    assert "https://github.com/malabz/ReAlign-N" in ref_gate["source_build_hint"]
 
 
 @pytest.mark.parametrize("tool", ["supermuscle", "minipoa"])
@@ -398,6 +432,7 @@ def test_local_realign(tmp_path, fasta, binary):
     combined = run_msa(
         fasta("ACG", "ACGT"),
         str(tmp_path / "combined"),
+        method="mafft",
         realign_enabled=True,
         algorithm_params={"mode": "fast", "thread": 2},
     )

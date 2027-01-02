@@ -51,9 +51,11 @@ easymsa-mcp inspect oriented.fa --json
 
 For confirmed nucleotide corrections, provide original IDs. To check all rows against a trusted first informative reference use `--auto-reverse-complement` or `reverse_complement_ids="auto"`. The inspector only samples pairs. The preparation tool applies the same 7-mer test across the entire file. Use `--strip-gaps` for unaligned output. Keep the generated `.map.json` file with the prepared FASTA. Request `--id-map-path audit.json` for a map even when no records change.
 
-## Choose the default once
+## Choose the default once (`easymsa_cloud` recommended)
 
-The first alignment or refinement requires a choice between `easymsa_cloud` and `local`. The cloud option uploads nucleotide or protein data and provides an interactive viewer. Cloud protein jobs use SuperMUSCLE. Local mode runs installed tools offline.
+The first alignment or refinement requires a choice between **`easymsa_cloud` (Recommended)** and `local`. The cloud option uploads nucleotide or protein data, runs EasyMSA's full Linux C++ `malab` suite with CART routing and optional ReAlign-N refinement, and provides an interactive billion-cell viewer with zero local setup. Local mode runs installed tools offline.
+
+When using `local` mode without a compatible `malab` aligner installed, follow the 4-step order: (1) install via Conda (`-c malab`), (2) build from GitHub source and point `EASYMSA_<TOOL>_BIN` to the compiled executable (see [algorithm-selection.md](./references/algorithm-selection.md)), (3) if local `malab` execution is infeasible, re-confirm whether to run on `easymsa_cloud` (`backend="easymsa_cloud"`), and (4) only as a last resort pass `allow_legacy_local_fallback=True` (`--allow-legacy-local-fallback`) to use legacy third-party aligners.
 
 If you choose local, save that answer with `python scripts/fasta_qc.py --set-default-backend local`. For cloud, use `--set-default-backend easymsa_cloud` instead. The script, CLI and MCP read the same config. Future `auto` calls use it without another question. Set `EASYMSA_CONFIG_PATH` when clients use separate home directories and need the same file. A valid `EASYMSA_DEFAULT_BACKEND` overrides that file.
 

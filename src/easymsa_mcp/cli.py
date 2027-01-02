@@ -133,6 +133,12 @@ def _parser():
                 action=argparse.BooleanOptionalAction,
                 default=True,
             )
+            sub.add_argument(
+                "--allow-legacy-local-fallback",
+                action=argparse.BooleanOptionalAction,
+                default=False,
+                help="Allow falling back to legacy third-party tools (MAFFT/MUSCLE/ClustalO) when local malab tools and easymsa_cloud are unavailable",
+            )
             sub.add_argument("--preprocess-mode", choices=get_args(Preprocess), default="audit")
             sub.add_argument(
                 "--preprocess-strictness", choices=get_args(Strictness), default="normal"
@@ -184,9 +190,9 @@ def _invoke(command: str, args: dict, expected: str | None) -> dict:
 def _prompt_backend() -> str:
     print(
         "No execution has started and no files were uploaded. Choose your default backend once:\n"
-        "  1) easymsa_cloud — Upload to EasyMSA (https://easymsa.cn) for managed alignment "
+        "  1) easymsa_cloud (Recommended) — Upload to EasyMSA (https://easymsa.cn) for managed in-house alignment "
         "and interactive browser viewer\n"
-        "  2) local         — Run installed command-line aligners offline on this machine\n"
+        "  2) local                       — Run installed command-line aligners offline on this machine\n"
         "Press Enter to cancel (reset later anytime with: easymsa-mcp config --reset).",
         file=sys.stderr,
     )
@@ -195,6 +201,33 @@ def _prompt_backend() -> str:
     except EOFError:
         return ""
     return {"1": "easymsa_cloud", "2": "local"}.get(answer, answer)
+
+
+def _prompt_inhouse_unavailable(result: dict) -> str:
+    method = result.get("recommended_method", "in-house aligner")
+    legacy = result.get("available_legacy_fallbacks") or []
+    lines = [
+        f"No local EasyMSA in-house aligner for '{method}' was found on this machine (nothing executed or uploaded).",
+        f"  Conda:  {result.get('conda_install_hint')}",
+        f"  Source: {result.get('source_build_hint')}",
+        "Choose how to proceed for this run:",
+        "  1) easymsa_cloud (Recommended) — Run this job on remote EasyMSA Cloud (https://easymsa.cn)",
+    ]
+    if legacy:
+        lines.append(
+            f"  2) legacy                      — Fall back to local '{legacy[0]}' for this run"
+        )
+    lines.append("Press Enter to cancel and install EasyMSA's in-house tool locally.")
+    print("\n".join(lines), file=sys.stderr)
+    try:
+        answer = input("").strip()
+    except EOFError:
+        return ""
+    if answer in ("1", "easymsa_cloud"):
+        return "easymsa_cloud"
+    if legacy and answer in ("2", "legacy"):
+        return "legacy"
+    return ""
 
 
 def _progress(status: str, elapsed: float) -> None:
@@ -216,10 +249,25 @@ def _print_human(command: str, result: dict, verbose: bool) -> None:
     if result.get("status") == "preference_required":
         print(
             "Status    preference_required (no alignment started; no data uploaded)\n"
-            "Configure your default backend once by running one of:\n"
+            "Configure your default backend once (easymsa_cloud is recommended):\n"
             "  easymsa-mcp config --default-backend easymsa_cloud\n"
             "  easymsa-mcp config --default-backend local"
         )
+        return
+    if result.get("status") == "inhouse_local_unavailable":
+        legacy = result.get("available_legacy_fallbacks") or []
+        lines = [
+            "Status    inhouse_local_unavailable (no alignment started; no data uploaded)",
+            f"Recommended in-house tool '{result.get('recommended_method')}' is not installed locally:",
+            f"  1) Conda:  {result.get('conda_install_hint')}",
+            f"  2) Source: {result.get('source_build_hint')}",
+            "  3) Remote (Recommended if local install is infeasible): re-run with --backend easymsa_cloud",
+        ]
+        if legacy:
+            lines.append(
+                f"  4) Legacy fallback (last resort): re-run with --allow-legacy-local-fallback to use '{legacy[0]}'"
+            )
+        print("\n".join(lines))
         return
     if (
         not verbose
@@ -297,12 +345,32 @@ def main(argv: list[str] | None = None) -> int:
     token = poll_progress.set(_progress if not machine and sys.stderr.isatty() else None)
     try:
         result = _invoke(command, args, expected)
+        just_chose_local = False
         if result.get("status") == "preference_required" and not machine and sys.stdin.isatty():
             chosen = _prompt_backend()
             if chosen in BACKENDS:
                 result = COMMANDS["config"](default_backend=chosen)
                 if result.get("configured"):
                     print(f"Saved default backend: {chosen}", file=sys.stderr)
+                    just_chose_local = chosen == "local"
+                    result = _invoke(command, args, expected)
+        if (
+            result.get("status") == "inhouse_local_unavailable"
+            and not machine
+            and sys.stdin.isatty()
+        ):
+            if just_chose_local and not result.get("available_legacy_fallbacks"):
+                result = {
+                    "status": "error",
+                    "message": f"{result.get('conda_install_hint')} {result.get('source_build_hint')}",
+                }
+            else:
+                choice = _prompt_inhouse_unavailable(result)
+                if choice == "easymsa_cloud":
+                    args["backend"] = "easymsa_cloud"
+                    result = _invoke(command, args, expected)
+                elif choice == "legacy" and "allow_legacy_local_fallback" in args:
+                    args["allow_legacy_local_fallback"] = True
                     result = _invoke(command, args, expected)
     finally:
         poll_progress.reset(token)
@@ -310,7 +378,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(result, allow_nan=False))
     else:
         _print_human(command, result, verbose)
-    if result.get("status") == "preference_required":
+    if result.get("status") in ("preference_required", "inhouse_local_unavailable"):
         return 2
     return int(result.get("status") in ("error", "failed", "expired", "cancelled", "canceled"))
 

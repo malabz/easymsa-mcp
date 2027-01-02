@@ -26,6 +26,7 @@ from .discovery import (
     discover_tools,
     install_hint,
     resolve_auto_method,
+    source_build_hint,
 )
 from .fasta_stream import read_fasta, temporary_index
 
@@ -250,6 +251,9 @@ def recommend_method(
         "inhouse_tool_available": bool(method and compatible.intersection(available_local_tools)),
         "recommended_install_hint": (
             install_hint(method, platform=platform) if inhouse and not installed else None
+        ),
+        "recommended_source_hint": (
+            source_build_hint(method) if inhouse and not installed else None
         ),
     }
 
@@ -656,7 +660,7 @@ def inspect_fasta(input_path: str, sample_pairs: int = 200) -> dict:
         "preference_status": {
             key: pref[key] for key in ("configured", "default_backend", "config_path")
         },
-        "recommended_backend": pref["default_backend"],
+        "recommended_backend": pref["default_backend"] or "easymsa_cloud",
         "scale_tier": "large" if n >= 10000 else "medium" if n >= 200 else "small",
         **recommend_method(
             alphabet,

@@ -39,6 +39,48 @@ DISPLAY_NAMES = {
     "minipoa": "minipoa",
     "realign_n": "ReAlign-N",
 }
+SOURCE_REPOS = {
+    "supermuscle": "https://github.com/pinglu-zhang/SuperMUSCLE",
+    "halign": "https://github.com/pinglu-zhang/HAlign-5",
+    "fmalign2": "https://github.com/malabz/FMAlign2",
+    "minipoa": "https://github.com/NCl3-lhd/minipoa",
+    "realign_n": "https://github.com/malabz/ReAlign-N",
+}
+SOURCE_BUILDS = {
+    "supermuscle": (
+        "git clone https://github.com/pinglu-zhang/SuperMUSCLE.git && cd SuperMUSCLE && "
+        "make -j CPU_ONLY=1 PORTABLE=1  # binary: bin/supermuscle -> set EASYMSA_SUPERMUSCLE_BIN"
+    ),
+    "halign": (
+        "git clone https://github.com/pinglu-zhang/HAlign-5.git && cd HAlign-5 && "
+        "cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DHALIGN5_NATIVE_ARCH=OFF && "
+        "cmake --build build --target halign5 -j 4  # binary: build/halign5 -> set EASYMSA_HALIGN_BIN"
+    ),
+    "fmalign2": (
+        "git clone https://github.com/malabz/FMAlign2.git && cd FMAlign2 && "
+        'make -j && make install PREFIX="$HOME/.local"  '
+        "# binary: $HOME/.local/bin/fmalign2 -> set EASYMSA_FMALIGN2_BIN"
+    ),
+    "minipoa": (
+        "git clone https://github.com/NCl3-lhd/minipoa.git && cd minipoa && "
+        "cmake -S . -B build && cmake --build build -j 4  "
+        "# binary: build/bin/minipoa -> set EASYMSA_MINIPOA_BIN"
+    ),
+    "realign_n": (
+        "git clone https://github.com/malabz/ReAlign-N.git && cd ReAlign-N && "
+        "make && make -C src/global_realignment  "
+        "# place realign_n and src/global_realignment/bin/Release/global_realignment together "
+        "-> set EASYMSA_REALIGN_N_BIN"
+    ),
+}
+
+
+def source_build_hint(method: str) -> str:
+    """Return official GitHub source build command and env override for an in-house engine."""
+    key = TOOL_KEY.get(method, method)
+    if key not in SOURCE_BUILDS:
+        return f"Build {key} from source and set EASYMSA_{key.upper()}_BIN."
+    return f"Build from source ({SOURCE_REPOS[key]}): `{SOURCE_BUILDS[key]}`."
 
 
 def halign_method_for_binary(binary: str | Path, requested: str = "halign5") -> str:
@@ -91,7 +133,7 @@ def install_hint(method: str, *, platform: str | None = None) -> str:
     if key == "supermuscle":
         hint = (
             f"Install {cross_platform} with {supermuscle} "
-            "(https://github.com/pinglu-zhang/SuperMUSCLE)"
+            f"or build from source ({SOURCE_REPOS['supermuscle']}: `make -j CPU_ONLY=1 PORTABLE=1`)"
         )
     elif key in LEGACY_METHODS:
         hint = (
@@ -100,6 +142,7 @@ def install_hint(method: str, *, platform: str | None = None) -> str:
         )
     elif key in INHOUSE_TOOLS:
         name = DISPLAY_NAMES[key]
+        repo = SOURCE_REPOS[key]
         package = "halign5" if key == "halign" else key
         if key != "minipoa":
             channels += " -c bioconda"
@@ -108,7 +151,7 @@ def install_hint(method: str, *, platform: str | None = None) -> str:
             packages = "HAlign-5/HAlign-4" if key == "halign" else name
             linux_only = f"{packages} Conda packages currently support Linux only."
             cloud = "backend='easymsa_cloud' (https://easymsa.cn)"
-            wsl = f"run in WSL2/Linux via {command}"
+            wsl = f"run in WSL2/Linux via {command} or build from source ({repo})"
             if key == "realign_n":
                 return (
                     f"{linux_only} Use {cloud} for online ReAlign-N refinement, "
@@ -126,7 +169,10 @@ def install_hint(method: str, *, platform: str | None = None) -> str:
             "minipoa": "partial-order aligner",
             "realign_n": "nucleotide refinement engine",
         }[key]
-        hint = f"Install our {description} {name} on Linux with {command}"
+        hint = (
+            f"Install our {description} {name} on Linux with {command} "
+            f"(or build from source: {repo})"
+        )
         if key == "halign":
             hint += " (or halign4)"
     else:

@@ -14,7 +14,8 @@ For full local-file streaming and hybrid workflows, launch `uvx easymsa-mcp` on 
 
 | Symptom | Likely explanation | Next action |
 | --- | --- | --- |
-| `preference_required` | Neither a valid saved choice nor an environment default is available | Ask once. Save the user's answer, then retry the original call |
+| `preference_required` | Neither a valid saved choice nor an environment default is available | Ask once (recommending `easymsa_cloud` first). Save the user's answer, then retry the original call |
+| `inhouse_local_unavailable` | `local` mode was requested, but no compatible `malab` engine is installed locally | Try (1) Conda (`-c malab`), then (2) GitHub source build + `EASYMSA_<TOOL>_BIN`; if neither works, **ask the user again** whether to run on `easymsa_cloud` (`backend="easymsa_cloud"`). Use `allow_legacy_local_fallback=True` only as a last resort |
 | Different clients disagree on the default | Different home directories, config overrides or service accounts | Compare `config_path` and `EASYMSA_DEFAULT_BACKEND` in each process. A valid environment setting takes precedence |
 | Reset still shows configured | An environment default is active | Remove the environment setting in that client if the user wants to clear it |
 | No such input file | The MCP server has a different working directory or filesystem | Provide an absolute path readable by the server. Check container mounts |
