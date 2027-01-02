@@ -5,12 +5,14 @@ from __future__ import annotations
 import argparse
 import json
 import struct
+import xml.etree.ElementTree as ET
 import zipfile
 import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILL_DIR = ROOT / "skills" / "multiple-sequence-alignment"
+SVG_ASSET = ROOT / "assets" / "logo.svg"
 ICON_ASSET = ROOT / "assets" / "logo-512.png"
 
 BUNDLE_FILES = (
@@ -100,95 +102,100 @@ def _png_chunk(tag: bytes, payload: bytes) -> bytes:
     return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", crc)
 
 
-def _rounded_rect_sdf(
+def _parse_hex_rgb(value: str) -> tuple[int, int, int]:
+    cleaned = value.strip().lstrip("#")
+    if len(cleaned) == 3:
+        cleaned = "".join(ch * 2 for ch in cleaned)
+    return (int(cleaned[0:2], 16), int(cleaned[2:4], 16), int(cleaned[4:6], 16))
+
+
+def _load_svg_rects(
+    svg_path: Path,
+) -> tuple[float, float, list[tuple[float, float, float, float, float, tuple[int, int, int]]]]:
+    root = ET.fromstring(svg_path.read_text(encoding="utf-8"))
+    vb_parts = [float(part) for part in root.attrib.get("viewBox", "0 0 200 200").split()]
+    vb_w, vb_h = vb_parts[2], vb_parts[3]
+    default_fill = _parse_hex_rgb(root.attrib.get("fill", "#0f766e"))
+    rects: list[tuple[float, float, float, float, float, tuple[int, int, int]]] = []
+    for elem in root.iter():
+        if elem.tag.endswith("rect"):
+            fill_attr = elem.attrib.get("fill")
+            rgb = _parse_hex_rgb(fill_attr) if fill_attr else default_fill
+            rects.append(
+                (
+                    float(elem.attrib["x"]),
+                    float(elem.attrib["y"]),
+                    float(elem.attrib["width"]),
+                    float(elem.attrib["height"]),
+                    float(elem.attrib.get("rx", "0")),
+                    rgb,
+                )
+            )
+    return vb_w, vb_h, rects
+
+
+def _rounded_rect_contains(
     px: float, py: float, x: float, y: float, w: float, h: float, r: float
-) -> float:
+) -> bool:
+    if px < x or px > x + w or py < y or py > y + h:
+        return False
+    if r <= 0.0:
+        return True
     cx = x + w * 0.5
     cy = y + h * 0.5
     qx = abs(px - cx) - (w * 0.5 - r)
     qy = abs(py - cy) - (h * 0.5 - r)
-    ox = max(qx, 0.0)
-    oy = max(qy, 0.0)
-    outside = (ox * ox + oy * oy) ** 0.5
-    inside = min(max(qx, qy), 0.0)
-    return outside + inside - r
+    if qx <= 0.0 or qy <= 0.0:
+        return True
+    return qx * qx + qy * qy <= r * r
 
 
-def _segment_sdf(px: float, py: float, x1: float, y: float, x2: float, half_w: float) -> float:
-    clamped_x = min(max(px, x1), x2)
-    dx = px - clamped_x
-    dy = py - y
-    return (dx * dx + dy * dy) ** 0.5 - half_w
-
-
-def _sample_logo_svg(ux: float, uy: float) -> tuple[int, int, int, int]:
-    """Evaluate exact vector geometry of assets/logo.svg in 128x128 user coordinates."""
-    bg_dist = _rounded_rect_sdf(ux, uy, 14.0, 14.0, 100.0, 100.0, 22.0)
-    if bg_dist > 2.0:
-        return (0, 0, 0, 0)
-
-    # Blocks: (x, y, w, h, r, rgb)
-    blocks = (
-        (28.0, 32.0, 20.0, 12.0, 4.0, (0x38, 0xBD, 0xF8)),
-        (54.0, 32.0, 14.0, 12.0, 4.0, (0x34, 0xD3, 0x99)),
-        (74.0, 32.0, 26.0, 12.0, 4.0, (0x81, 0x8C, 0xF8)),
-        (28.0, 52.0, 20.0, 12.0, 4.0, (0x38, 0xBD, 0xF8)),
-        (74.0, 52.0, 26.0, 12.0, 4.0, (0x81, 0x8C, 0xF8)),
-        (28.0, 72.0, 20.0, 12.0, 4.0, (0x38, 0xBD, 0xF8)),
-        (54.0, 72.0, 14.0, 12.0, 4.0, (0x34, 0xD3, 0x99)),
-        (74.0, 72.0, 26.0, 12.0, 4.0, (0xF5, 0x9E, 0x0B)),
-    )
-    for bx, by, bw, bh, br, color in blocks:
-        if _rounded_rect_sdf(ux, uy, bx, by, bw, bh, br) <= 0.0:
-            return (*color, 255)
-
-    # Gap connector line x1=54 y1=58 x2=68 y2=58 stroke=#94A3B8 width=4 round cap
-    if _segment_sdf(ux, uy, 54.0, 58.0, 68.0, 2.0) <= 0.0:
-        return (0x94, 0xA3, 0xB8, 255)
-
-    # Dashed track M28 96 H100, dasharray="8 6", round cap, width=4, stroke=#38BDF8
-    if 93.5 <= uy <= 98.5 and 25.5 <= ux <= 102.5:
-        start = 28.0
-        while start < 100.0:
-            end = min(start + 8.0, 100.0)
-            if _segment_sdf(ux, uy, start, 96.0, end, 2.0) <= 0.0:
-                return (0x38, 0xBD, 0xF8, 255)
-            start += 14.0
-
-    # Outer border stroke-width=4 centered on bg_dist == 0 -> [-2.0, +2.0]
-    if abs(bg_dist) <= 2.0:
-        return (0x38, 0xBD, 0xF8, 255)
-
-    return (0x0F, 0x17, 0x2A, 255)
-
-
-def render_logo_png(size: int = 512) -> bytes:
-    """Render assets/logo.svg as an anti-aliased RGBA PNG without external image libraries."""
-    scale = 128.0 / size
-    offsets = (0.25, 0.75)
+def render_logo_png(size: int = 512, svg_path: Path = SVG_ASSET) -> bytes:
+    """Render assets/logo.svg (official EasyMSA website icon) as an anti-aliased RGBA PNG."""
+    vb_w, vb_h, rects = _load_svg_rects(svg_path)
+    sx = vb_w / size
+    sy = vb_h / size
+    offsets = (0.125, 0.375, 0.625, 0.875)
+    n_samples = len(offsets) * len(offsets)
     rows = bytearray()
     for py in range(size):
         rows.append(0)  # PNG filter type 0 (None)
+        uy_min = py * sy
+        uy_max = (py + 1) * sy
+        active_y = [rect for rect in rects if rect[1] <= uy_max and rect[1] + rect[3] >= uy_min]
+        if not active_y:
+            rows.extend(b"\x00" * (size * 4))
+            continue
         for px in range(size):
-            r_acc = g_acc = b_acc = a_acc = 0
+            ux_min = px * sx
+            ux_max = (px + 1) * sx
+            active = [
+                rect for rect in active_y if rect[0] <= ux_max and rect[0] + rect[2] >= ux_min
+            ]
+            if not active:
+                rows.extend((0, 0, 0, 0))
+                continue
+            r_acc = g_acc = b_acc = hits = 0
             for oy in offsets:
-                uy = (py + oy) * scale
+                uy = (py + oy) * sy
                 for ox in offsets:
-                    ux = (px + ox) * scale
-                    r, g, b, a = _sample_logo_svg(ux, uy)
-                    r_acc += r * a
-                    g_acc += g * a
-                    b_acc += b * a
-                    a_acc += a
-            if a_acc == 0:
+                    ux = (px + ox) * sx
+                    for bx, by, bw, bh, br, rgb in reversed(active):
+                        if _rounded_rect_contains(ux, uy, bx, by, bw, bh, br):
+                            r_acc += rgb[0]
+                            g_acc += rgb[1]
+                            b_acc += rgb[2]
+                            hits += 1
+                            break
+            if hits == 0:
                 rows.extend((0, 0, 0, 0))
             else:
-                alpha = (a_acc + 2) // 4
+                alpha = (hits * 255 + n_samples // 2) // n_samples
                 rows.extend(
                     (
-                        min(255, (r_acc + a_acc // 2) // a_acc),
-                        min(255, (g_acc + a_acc // 2) // a_acc),
-                        min(255, (b_acc + a_acc // 2) // a_acc),
+                        (r_acc + hits // 2) // hits,
+                        (g_acc + hits // 2) // hits,
+                        (b_acc + hits // 2) // hits,
                         alpha,
                     )
                 )
