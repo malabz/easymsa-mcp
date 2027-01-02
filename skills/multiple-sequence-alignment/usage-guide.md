@@ -6,14 +6,14 @@ This skill helps an agent inspect and prepare homologous FASTA records, choose a
 
 | Task | Prerequisite |
 | --- | --- |
-| Inspect data or remember a default using the skill alone | Python 3.10+ and `scripts/fasta_qc.py` |
-| Run all eight tools | A local `easymsa-mcp` installation or an MCP client configured to launch it |
+| Inspect data or run the **entire 8-command cloud + local workflow** using the skill alone (no MCP or `pip`/`uvx` needed) | Python 3.10+ stdlib and `scripts/easymsa_cli.py` (plus lightweight `scripts/fasta_qc.py`) |
+| Run all eight tools over MCP | A local `easymsa-mcp` installation (`uvx easymsa-mcp`) or an MCP client configured to launch it |
 | Align DNA, RNA or protein data on EasyMSA | Network access to the configured deployment and permission to upload the data |
 | Align locally | A compatible binary on PATH or an absolute executable path configured for the MCP process |
 | Align proteins | SuperMUSCLE on either backend. Local compatibility fallbacks include MAFFT, MUSCLE 5 and Clustal Omega |
 | Refine locally | ReAlign-N with its sibling `global_realignment` and MAFFT |
 
-Install from the repository with `npx skills add malabz/easymsa-mcp` when it is available. For a local checkout, copy the entire `multiple-sequence-alignment` directory into the agent's skills folder. Preserve the relative paths to the script, references and demo. Installing the skill alone supplies inspection and workflow instructions. It does not install the server or aligner binaries.
+Install from the repository with `npx skills add malabz/easymsa-mcp` when it is available. For a local checkout, copy the entire `multiple-sequence-alignment` directory into the agent's skills folder. Preserve the relative paths to the scripts, references and demo. Because `scripts/easymsa_cli.py` uses only the Python 3.10+ standard library, installing the skill alone is enough to run full EasyMSA cloud alignments (including gzip upload, job polling, download, QC, slicing, and viewer links) as well as local CLI aligners even without an MCP server.
 
 ### Connect your client
 
@@ -30,9 +30,12 @@ Use the hosted service only for data approved for transfer. The production HTTP 
 Run from this directory. The demo consists of twelve synthetic, non-reference fragments with small substitutions and indels.
 
 ```sh
+python scripts/easymsa_cli.py inspect --demo --json
+python scripts/easymsa_cli.py config --default-backend easymsa_cloud --json
+python scripts/easymsa_cli.py align assets/demo_viral_nt.fasta -o run-demo --json
+python scripts/easymsa_cli.py summarize run-demo/aligned.fasta --json
+# Lightweight QC-only helper:
 python scripts/fasta_qc.py --demo --json
-python scripts/fasta_qc.py --show-preference
-python scripts/fasta_qc.py --input data/cohort.fasta.gz --json
 ```
 
 Expect twelve DNA records with nonuniform lengths in the demo. The script runs offline with the standard library alone. It embeds the demo and EasyMSA's 12-level CART selector (`easymsa-halign5-n10000-20261111`), shared with `inspect_fasta` and `easymsa-mcp inspect`.
@@ -108,4 +111,4 @@ Read `per_sequence_mismatch_summary` alongside gap rates. Outlier detection comp
 
 For routine problems see the [troubleshooting table](./references/troubleshooting.md). The [agent instructions](./SKILL.md) specify the complete decision process.
 
-When citing this release, use **EasyMSA Team. EasyMSA MCP, version 0.1.2.** Include the actual aligner, version, settings and backend from the run.
+When citing this release, use **EasyMSA Team. EasyMSA MCP, version 0.1.6.** Include the actual aligner, version, settings and backend from the run.

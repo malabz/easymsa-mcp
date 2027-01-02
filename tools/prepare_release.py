@@ -48,6 +48,10 @@ def collect_versions() -> dict[str, str]:
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     m_readme = re.search(r"EasyMSA MCP, version ([0-9A-Za-z.-]+)\.", readme)
     m_mcp_name = re.search(r"<!--\s*mcp-name:\s*([^\s>]+)\s*-->", readme)
+    usage = (ROOT / "skills" / "multiple-sequence-alignment" / "usage-guide.md").read_text(
+        encoding="utf-8"
+    )
+    m_usage = re.search(r"EasyMSA MCP, version ([0-9A-Za-z.-]+)\.", usage)
 
     server = json.loads((ROOT / "server.json").read_text(encoding="utf-8"))
     plugin = json.loads((ROOT / "plugin.json").read_text(encoding="utf-8"))
@@ -59,6 +63,7 @@ def collect_versions() -> dict[str, str]:
         "pyproject.toml": m_py.group(1) if m_py else "",
         "src/easymsa_mcp/__init__.py": m_init.group(1) if m_init else "",
         "skills/multiple-sequence-alignment/SKILL.md": m_skill.group(1) if m_skill else "",
+        "skills/multiple-sequence-alignment/usage-guide.md": m_usage.group(1) if m_usage else "",
         "README.md": m_readme.group(1) if m_readme else "",
         "server.json": str(server.get("version", "")),
         "plugin.json": str(plugin.get("version", "")),
@@ -104,6 +109,11 @@ def set_version(version: str, build_bundles: bool = True) -> dict[str, object]:
     )
     _replace_once(
         ROOT / "README.md",
+        r"(EasyMSA MCP, version )[0-9A-Za-z.-]+(\.)",
+        rf"\g<1>{version}\2",
+    )
+    _replace_once(
+        ROOT / "skills" / "multiple-sequence-alignment" / "usage-guide.md",
         r"(EasyMSA MCP, version )[0-9A-Za-z.-]+(\.)",
         rf"\g<1>{version}\2",
     )

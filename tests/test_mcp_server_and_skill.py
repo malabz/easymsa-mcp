@@ -393,6 +393,7 @@ def test_release_prep_and_workbuddy_bundle(tmp_path):
         names = zf.namelist()
         assert "multiple-sequence-alignment/SKILL.md" in names
         assert "multiple-sequence-alignment/scripts/fasta_qc.py" in names
+        assert "multiple-sequence-alignment/scripts/easymsa_cli.py" in names
         assert all(name.startswith("multiple-sequence-alignment/") for name in names)
         assert not any("__pycache__" in name or ".DS_Store" in name for name in names)
         wb_skill = zf.read("multiple-sequence-alignment/SKILL.md").decode("utf-8")
@@ -415,6 +416,7 @@ def test_release_prep_and_workbuddy_bundle(tmp_path):
                 "icon.svg",
                 "skills/multiple-sequence-alignment/SKILL.md",
                 "skills/multiple-sequence-alignment/scripts/fasta_qc.py",
+                "skills/multiple-sequence-alignment/scripts/easymsa_cli.py",
             } <= names
             c_meta = json.loads(zf.read("connector-meta.json").decode("utf-8"))
             c_mcp = json.loads(zf.read("mcp.json").decode("utf-8"))
@@ -427,3 +429,147 @@ def test_release_prep_and_workbuddy_bundle(tmp_path):
             servers = c_mcp["mcpServers"]
             assert list(servers.keys()) == [expected_source]
             assert servers[expected_source]["type"] == expected_type
+
+
+def test_portable_cli_full_workflow_without_site_packages(tmp_path):
+    """Verify scripts/easymsa_cli.py runs all 8 subcommands end-to-end under python -I -S."""
+    import gzip
+    import os
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    aligned_fasta = ">s1\nACGTTACGT-\n>s2\nACGTTACGTA\n"
+    aligned_gz = gzip.compress(aligned_fasta.encode("utf-8"))
+    refined_fasta = ">s1\nACGTTACG-T\n>s2\nACGTTACGTA\n"
+    refined_gz = gzip.compress(refined_fasta.encode("utf-8"))
+    uploads: list[tuple[str, bytes]] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            return None
+
+        def _send_json(self, code: int, payload: dict) -> None:
+            raw = json.dumps(payload).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            body = self.rfile.read(length)
+            uploads.append((self.path, body))
+            job_id = "job-refine-1" if "realign" in self.path else "job-align-1"
+            self._send_json(202, {"jobId": job_id, "token": "tok-secret-123"})
+
+        def do_GET(self):
+            if self.path.startswith(
+                ("/api/jobs/job-align-1/results/summary", "/api/jobs/job-refine-1/results/summary")
+            ):
+                self._send_json(
+                    200,
+                    {
+                        "alignment": {
+                            "sequenceCount": 2,
+                            "alignmentLength": 10,
+                            "gapPercentage": 5.0,
+                        }
+                    },
+                )
+            elif "/download/alignment/gz" in self.path:
+                payload = refined_gz if "job-refine-1" in self.path else aligned_gz
+                self.send_response(200)
+                self.send_header("Content-Type", "application/gzip")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+            elif self.path.startswith("/api/jobs/"):
+                algo = "realign_n" if "job-refine-1" in self.path else "minipoa"
+                self._send_json(
+                    200,
+                    {
+                        "status": "completed",
+                        "startedAt": "2027-01-02T00:00:00Z",
+                        "completedAt": "2027-01-02T00:00:01Z",
+                        "algorithm": {"resolvedName": algo},
+                    },
+                )
+            else:
+                self._send_json(404, {"error": {"code": "NOT_FOUND", "message": "not found"}})
+
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    port = httpd.server_address[1]
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+
+    portable_cli = tmp_path / "isolated" / "easymsa_cli.py"
+    portable_cli.parent.mkdir()
+    shutil.copyfile(SKILL / "scripts" / "easymsa_cli.py", portable_cli)
+    env = {
+        **os.environ,
+        "EASYMSA_CONFIG_PATH": str(tmp_path / "cfg.json"),
+        "EASYMSA_API_BASE_URL": f"http://127.0.0.1:{port}",
+        "EASYMSA_FRONTEND_BASE_URL": "https://easymsa.cn",
+    }
+
+    def run_cli(*args: str, expected_rc: int = 0) -> dict:
+        proc = subprocess.run(
+            [sys.executable, "-I", "-S", str(portable_cli), *args, "--json"],
+            capture_output=True,
+            check=False,
+            text=True,
+            env=env,
+            timeout=30,
+        )
+        assert proc.returncode == expected_rc, (proc.returncode, proc.stdout, proc.stderr)
+        return json.loads(proc.stdout)
+
+    try:
+        demo = run_cli("inspect", "--demo")
+        assert demo["sequence_count"] == 12 and demo["recommended_method"] == "minipoa"
+
+        raw_fa = tmp_path / "raw.fa"
+        raw_fa.write_text(">s1\nACGTTACGT\n>s2\nACGTTACGTA\n>empty\n---\n", encoding="utf-8")
+        prep_fa = tmp_path / "clean.fa"
+        prep = run_cli("prepare", str(raw_fa), "-o", str(prep_fa))
+        assert prep["status"] == "completed" and prep["written_records"] == 2
+
+        gate = run_cli("align", str(prep_fa), "-o", str(tmp_path / "run1"), expected_rc=2)
+        assert gate["status"] == "preference_required"
+        assert gate["recommended_backend"] == "easymsa_cloud"
+
+        cfg = run_cli("config", "--default-backend", "easymsa_cloud")
+        assert cfg["configured"] and cfg["default_backend"] == "easymsa_cloud"
+
+        aln = run_cli("align", str(prep_fa), "-o", str(tmp_path / "run1"), "--no-wait")
+        assert aln["status"] == "queued" and aln["job_id"] == "job-align-1"
+
+        done = run_cli("status", "-o", str(tmp_path / "run1"), "--wait-seconds", "5")
+        assert done["status"] == "completed" and done["method"] == "minipoa"
+        assert done["input_verification"] == "verified"
+        assert "https://easymsa.cn/#/results/job-align-1" in done["viewer_url"]
+
+        ref = run_cli("refine", done["alignment_path"], "-o", str(tmp_path / "ref1"))
+        assert ref["status"] == "completed" and ref["input_verification"] == "verified"
+
+        summ = run_cli("summarize", ref["alignment_path"])
+        assert summ["sequence_count"] == 2 and summ["alignment_length"] == 10
+
+        sliced = run_cli(
+            "slice",
+            ref["alignment_path"],
+            "--reference-id",
+            "s1",
+            "--ref-start",
+            "2",
+            "--ref-end",
+            "6",
+            "-o",
+            str(tmp_path / "slice.fa"),
+        )
+        assert sliced["sequence_count"] == 2 and sliced["alignment_length"] == 5
+        assert len(uploads) == 2
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

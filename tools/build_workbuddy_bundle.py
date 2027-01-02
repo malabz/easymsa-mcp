@@ -18,6 +18,7 @@ ICON_ASSET = ROOT / "assets" / "logo-512.png"
 BUNDLE_FILES = (
     "usage-guide.md",
     "scripts/fasta_qc.py",
+    "scripts/easymsa_cli.py",
     "references/algorithm-selection.md",
     "references/easymsa-cloud-protocol.md",
     "references/troubleshooting.md",

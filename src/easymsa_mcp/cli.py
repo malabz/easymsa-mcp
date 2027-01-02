@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import tempfile
+from contextlib import ExitStack
 from pathlib import Path
 from typing import get_args
 
@@ -309,13 +311,37 @@ def _print_human(command: str, result: dict, verbose: bool) -> None:
         _print_field(key, value)
 
 
+def _resolve_demo_fasta(stack: ExitStack) -> str:
+    here = Path(__file__).resolve().parent
+    for candidate in (
+        here / "assets" / "demo_viral_nt.fasta",
+        here.parent / "assets" / "demo_viral_nt.fasta",
+    ):
+        if candidate.is_file():
+            return str(candidate)
+    embedded = globals().get("_DEMO_FASTA")
+    if isinstance(embedded, str) and embedded:
+        tmp_dir = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        demo_file = tmp_dir / "demo_viral_nt.fasta"
+        demo_file.write_text(embedded, encoding="utf-8", newline="\n")
+        return str(demo_file)
+    return str(here / "assets" / "demo_viral_nt.fasta")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = _parser()
     args = vars(parser.parse_args(argv))
     command = args.pop("command")
     transport = {k: args.pop(k) for k in ("transport", "host", "port")}
     if command in (None, "serve"):
-        from .server import serve
+        try:
+            from .server import serve
+        except ImportError:
+            parser.error(
+                "MCP server mode requires the installed package ('uvx easymsa-mcp'). "
+                "In standalone skill mode, invoke a subcommand directly: "
+                "config, inspect, prepare, align, status, refine, summarize, or slice."
+            )
 
         serve(**transport)
         return 0
@@ -333,54 +359,53 @@ def main(argv: list[str] | None = None) -> int:
             if device is not None:
                 params["gpu_device"] = device
             args["algorithm_params"] = params
-    if "path" in args:
-        path, demo = args.pop("path"), args.pop("demo", False)
-        if sum(bool(v) for v in (path, args["input_path"], demo)) != 1:
-            parser.error("Give exactly one input FASTA path or use inspect --demo.")
-        args["input_path"] = (
-            str(Path(__file__).parent / "assets" / "demo_viral_nt.fasta")
-            if demo
-            else path or args["input_path"]
-        )
-    token = poll_progress.set(_progress if not machine and sys.stderr.isatty() else None)
-    try:
-        result = _invoke(command, args, expected)
-        just_chose_local = False
-        if result.get("status") == "preference_required" and not machine and sys.stdin.isatty():
-            chosen = _prompt_backend()
-            if chosen in BACKENDS:
-                result = COMMANDS["config"](default_backend=chosen)
-                if result.get("configured"):
-                    print(f"Saved default backend: {chosen}", file=sys.stderr)
-                    just_chose_local = chosen == "local"
-                    result = _invoke(command, args, expected)
-        if (
-            result.get("status") == "inhouse_local_unavailable"
-            and not machine
-            and sys.stdin.isatty()
-        ):
-            if just_chose_local and not result.get("available_legacy_fallbacks"):
-                result = {
-                    "status": "error",
-                    "message": f"{result.get('conda_install_hint')} {result.get('source_build_hint')}",
-                }
-            else:
-                choice = _prompt_inhouse_unavailable(result)
-                if choice == "easymsa_cloud":
-                    args["backend"] = "easymsa_cloud"
-                    result = _invoke(command, args, expected)
-                elif choice == "legacy" and "allow_legacy_local_fallback" in args:
-                    args["allow_legacy_local_fallback"] = True
-                    result = _invoke(command, args, expected)
-    finally:
-        poll_progress.reset(token)
-    if machine:
-        print(json.dumps(result, allow_nan=False))
-    else:
-        _print_human(command, result, verbose)
-    if result.get("status") in ("preference_required", "inhouse_local_unavailable"):
-        return 2
-    return int(result.get("status") in ("error", "failed", "expired", "cancelled", "canceled"))
+    with ExitStack() as demo_stack:
+        if "path" in args:
+            path, demo = args.pop("path"), args.pop("demo", False)
+            if sum(bool(v) for v in (path, args["input_path"], demo)) != 1:
+                parser.error("Give exactly one input FASTA path or use inspect --demo.")
+            args["input_path"] = (
+                _resolve_demo_fasta(demo_stack) if demo else path or args["input_path"]
+            )
+        token = poll_progress.set(_progress if not machine and sys.stderr.isatty() else None)
+        try:
+            result = _invoke(command, args, expected)
+            just_chose_local = False
+            if result.get("status") == "preference_required" and not machine and sys.stdin.isatty():
+                chosen = _prompt_backend()
+                if chosen in BACKENDS:
+                    result = COMMANDS["config"](default_backend=chosen)
+                    if result.get("configured"):
+                        print(f"Saved default backend: {chosen}", file=sys.stderr)
+                        just_chose_local = chosen == "local"
+                        result = _invoke(command, args, expected)
+            if (
+                result.get("status") == "inhouse_local_unavailable"
+                and not machine
+                and sys.stdin.isatty()
+            ):
+                if just_chose_local and not result.get("available_legacy_fallbacks"):
+                    result = {
+                        "status": "error",
+                        "message": f"{result.get('conda_install_hint')} {result.get('source_build_hint')}",
+                    }
+                else:
+                    choice = _prompt_inhouse_unavailable(result)
+                    if choice == "easymsa_cloud":
+                        args["backend"] = "easymsa_cloud"
+                        result = _invoke(command, args, expected)
+                    elif choice == "legacy" and "allow_legacy_local_fallback" in args:
+                        args["allow_legacy_local_fallback"] = True
+                        result = _invoke(command, args, expected)
+        finally:
+            poll_progress.reset(token)
+        if machine:
+            print(json.dumps(result, allow_nan=False))
+        else:
+            _print_human(command, result, verbose)
+        if result.get("status") in ("preference_required", "inhouse_local_unavailable"):
+            return 2
+        return int(result.get("status") in ("error", "failed", "expired", "cancelled", "canceled"))
 
 
 if __name__ == "__main__":

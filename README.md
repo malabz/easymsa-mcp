@@ -28,7 +28,7 @@ To try unreleased changes from `main`, run directly from GitHub.
 uvx --from git+https://github.com/malabz/easymsa-mcp easymsa-mcp inspect --demo --json
 ```
 
-The demo contains 12 synthetic DNA records ranging from 317 to 325 bases. Inspection runs locally without an aligner or a network request. For a standalone check, download [fasta_qc.py](https://github.com/malabz/easymsa-mcp/blob/main/skills/multiple-sequence-alignment/scripts/fasta_qc.py) and run `python -I -S fasta_qc.py --demo --json`. The script embeds both the demo and the model.
+The demo contains 12 synthetic DNA records ranging from 317 to 325 bases. Inspection runs locally without an aligner or a network request. Without installing the package or configuring an MCP server, the bundled skill script [easymsa_cli.py](https://github.com/malabz/easymsa-mcp/blob/main/skills/multiple-sequence-alignment/scripts/easymsa_cli.py) runs the **entire 8-command cloud and local workflow** using only the Python 3.10+ standard library (`python -I -S easymsa_cli.py inspect --demo --json`), alongside the lightweight [fasta_qc.py](https://github.com/malabz/easymsa-mcp/blob/main/skills/multiple-sequence-alignment/scripts/fasta_qc.py).
 
 `inspect`, `inspect_fasta` and `fasta_qc.py` run EasyMSA's trained 12-level CART selector (`easymsa-halign5-n10000-20261111`) for DNA/RNA. Look at `selector_decision` for the measured features and route. The demo falls below the 20-row training minimum and selects minipoa. At 10,000 nonempty records, HAlign-5 takes priority regardless of length. Protein inspection always recommends **SuperMUSCLE**.
 
@@ -87,7 +87,7 @@ Run `npx skills add malabz/easymsa-mcp` interactively. For a non-interactive Cod
 npx --yes skills add malabz/easymsa-mcp --agent codex -y
 ```
 
-For an offline checkout copy [the complete skill directory](https://github.com/malabz/easymsa-mcp/tree/main/skills/multiple-sequence-alignment) to your agent's skills folder. The [usage guide](https://github.com/malabz/easymsa-mcp/blob/main/skills/multiple-sequence-alignment/usage-guide.md) includes example prompts and a standalone inspector. Skill installation alone does not install aligner binaries.
+For an offline checkout copy [the complete skill directory](https://github.com/malabz/easymsa-mcp/tree/main/skills/multiple-sequence-alignment) to your agent's skills folder. The [usage guide](https://github.com/malabz/easymsa-mcp/blob/main/skills/multiple-sequence-alignment/usage-guide.md) includes example prompts and standalone scripts (`scripts/easymsa_cli.py` runs the full cloud and local lifecycle with Python 3.10+ stdlib alone, even when no MCP server is configured).
 
 ## CLI workflow
 
@@ -218,4 +218,4 @@ EasyMSA ships as a pure-Python `py3-none-any` wheel. On mainstream 64-bit Linux,
 
 HTTP tests use `httpx.MockTransport` and local tests launch Python fixture programs. Run `python tools/sync_skill.py` after editing shared QC, model data or the demo, then `python tools/sync_skill.py --check` to verify the embedded tree and portable copy.
 
-Cite **EasyMSA Team. EasyMSA MCP, version 0.1.5.** [Source repository](https://github.com/malabz/easymsa-mcp). Include the actual aligner, analysis parameters, version and [EasyMSA service](https://easymsa.cn/) when applicable. The wrapper and skill are [MIT licensed](https://github.com/malabz/easymsa-mcp/blob/main/LICENSE). External programs retain their own licenses.
+Cite **EasyMSA Team. EasyMSA MCP, version 0.1.6.** [Source repository](https://github.com/malabz/easymsa-mcp). Include the actual aligner, analysis parameters, version and [EasyMSA service](https://easymsa.cn/) when applicable. The wrapper and skill are [MIT licensed](https://github.com/malabz/easymsa-mcp/blob/main/LICENSE). External programs retain their own licenses.

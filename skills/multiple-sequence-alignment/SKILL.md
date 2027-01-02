@@ -3,7 +3,7 @@ name: multiple-sequence-alignment
 description: "Use when aligning homologous DNA, RNA or protein FASTA (.fa/.fasta/.faa/.aln) sequences, running SuperMUSCLE, MAFFT, MUSCLE, HAlign, FMAlign2, minipoa or ReAlign-N, working with viral, organellar or rRNA cohorts, or performing alignment QC and coordinate slicing. 用于多序列比对（MSA）、核酸或蛋白质序列比对、比对精修、质量检查与区间切片。"
 license: MIT
 metadata:
-  version: "0.1.5"
+  version: "0.1.6"
   author: "EasyMSA Team"
   homepage: "https://easymsa.cn/"
   edam-topic: "topic_0182"
@@ -18,8 +18,8 @@ Inspect your active toolset first and pick the matching execution path.
 
 - **Local/hybrid MCP (`easymsa`, `uvx easymsa-mcp`)**: 8 file-based tools (`configure_backend_preference`, `inspect_fasta`, `prepare_fasta`, `run_msa`, `get_msa_job`, `refine_alignment`, `summarize_alignment`, `extract_subalignment`) reading paths visible to that server.
 - **Installed CLI (`easymsa-mcp <subcommand> --json`)**: shell equivalents `config`, `inspect`, `prepare`, `align`, `status`, `refine`, `summarize`, `slice` (never run `easymsa-mcp run_msa`).
-- **Hosted cloud MCP (`easymsa-cloud`, `https://api.easymsa.cn/mcp`)**: 5 tools for upload-approved pasted FASTA (`<= 200,000` chars; cannot read local paths). Check `easymsa_service_capabilities`, submit with `submit_alignment_fasta(fasta_text=...)` or `submit_realignment_fasta(aligned_fasta_text=...)`, keep `(jobId, token)` to poll `get_alignment_job(job_id=..., token=...)`, inspect slices via `get_alignment_preview`, and return `viewerUrl` (for larger or local files, use `uvx easymsa-mcp`).
-- **Standalone [scripts/fasta_qc.py](./scripts/fasta_qc.py)** provides local QC and preferences with Python 3.10+. Resolve `<skill_dir>` relative to this file. The script embeds the demo and selector.
+- **Zero-dependency skill CLI ([scripts/easymsa_cli.py](./scripts/easymsa_cli.py))**: when no MCP server or `easymsa-mcp` package is installed, run `python "<skill_dir>/scripts/easymsa_cli.py" <subcommand> --json` (stdlib Python 3.10+ only, resolve `<skill_dir>` relative to this file) for the **complete 8-command cloud + local workflow** (`config`, `inspect`, `prepare`, `align`, `status`, `refine`, `summarize`, `slice`); [scripts/fasta_qc.py](./scripts/fasta_qc.py) also provides lightweight QC/preferences.
+- **Hosted cloud MCP (`easymsa-cloud`, `https://api.easymsa.cn/mcp`)**: 5 tools for upload-approved pasted FASTA (`<= 200,000` chars; cannot read local paths). Check `easymsa_service_capabilities`, submit with `submit_alignment_fasta(fasta_text=...)` or `submit_realignment_fasta(aligned_fasta_text=...)`, keep `(jobId, token)` to poll `get_alignment_job(job_id=..., token=...)`, inspect slices via `get_alignment_preview`, and return `viewerUrl` (for larger or local files, use `scripts/easymsa_cli.py` or `uvx easymsa-mcp`).
 
 For confidential requests use the file-based tools (or CLI `--privacy local_only`) with `privacy="local_only"`. This overrides any saved cloud default, runs once locally even when unconfigured, and leaves saved preferences unchanged.
 
@@ -184,5 +184,5 @@ If requested, compare ClipKIT or trimAl on a copy while retaining the untrimmed 
 - [Algorithm selection and specialist modes](./references/algorithm-selection.md)
 - [Cloud lifecycle, validation limits and viewer links](./references/easymsa-cloud-protocol.md)
 - [Troubleshooting by symptom](./references/troubleshooting.md)
-- [Standalone Python 3.10+ QC](./scripts/fasta_qc.py)
+- [Zero-dependency Python 3.10+ full CLI](./scripts/easymsa_cli.py) and [standalone QC](./scripts/fasta_qc.py)
 - [Installation and examples](./usage-guide.md)

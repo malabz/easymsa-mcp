@@ -3,21 +3,23 @@
 from __future__ import annotations
 
 import gzip
+import io
 import json
 import math
+import os
 import shutil
 import time
+import urllib.error
+import urllib.request
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from datetime import datetime
 from pathlib import Path
-from typing import get_args
-from urllib.parse import quote
+from typing import Any, get_args
+from urllib.parse import quote, urlencode
 from uuid import uuid4
-
-import httpx
 
 from .bundle import JOB_FILE, alignment_dimensions, residue_digest, sha256, write_bundle
 from .config import Settings, atomic_path, write_json
@@ -280,7 +282,197 @@ def _verify_download(saved: dict, downloaded: Path, summary: dict | None = None)
     return "verified"
 
 
-def _check(response: httpx.Response) -> None:
+_USE_HTTPX = False
+if os.environ.get("EASYMSA_DISABLE_HTTPX") != "1":
+    try:
+        import httpx as _httpx
+
+        _USE_HTTPX = True
+    except ModuleNotFoundError:
+        _httpx = None
+else:
+    _httpx = None
+
+
+if _USE_HTTPX:
+    HTTPError = _httpx.HTTPError
+    TimeoutException = _httpx.TimeoutException
+else:
+
+    class HTTPError(Exception):
+        """Standard-library HTTP transport error compatible with workflows and resume."""
+
+    class TimeoutException(HTTPError):
+        """Standard-library HTTP timeout error."""
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+class _UrllibResponse:
+    def __init__(self, status_code: int, raw: bytes | None = None, stream: Any = None) -> None:
+        self.status_code = status_code
+        self._raw = raw
+        self._stream = stream
+
+    @property
+    def is_success(self) -> bool:
+        return 200 <= self.status_code < 300
+
+    def read(self) -> bytes:
+        if self._raw is None:
+            self._raw = self._stream.read() if self._stream is not None else b""
+        return self._raw
+
+    def json(self) -> Any:
+        return json.loads(self.read().decode("utf-8"))
+
+    def iter_bytes(self, chunk_size: int = 65536) -> Iterator[bytes]:
+        if self._raw is not None:
+            if self._raw:
+                yield self._raw
+            return
+        while self._stream is not None:
+            chunk = self._stream.read(chunk_size)
+            if not chunk:
+                break
+            yield chunk
+
+    def close(self) -> None:
+        if self._stream is not None:
+            self._stream.close()
+            self._stream = None
+
+
+class _UrllibClient:
+    """Zero-dependency HTTP client matching the subset of httpx.Client used by EasyMSAClient."""
+
+    def __init__(self, base_url: str, timeout: float) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.timeout = timeout
+        self._opener = urllib.request.build_opener(_NoRedirectHandler())
+
+    def close(self) -> None:
+        return None
+
+    def _url(self, path: str, params: dict[str, Any] | None = None) -> str:
+        url = self.base_url + ("/" + path.lstrip("/") if not path.startswith("http") else "")
+        if path.startswith("http"):
+            url = path
+        if params:
+            query = urlencode({k: v for k, v in params.items() if v is not None})
+            if query:
+                url = f"{url}{'&' if '?' in url else '?'}{query}"
+        return url
+
+    def _open(
+        self,
+        req: urllib.request.Request,
+        *,
+        timeout: float | None = None,
+        streaming: bool = False,
+    ) -> _UrllibResponse:
+        effective = self.timeout if timeout is None else timeout
+        try:
+            resp = self._opener.open(req, timeout=effective)
+            status = getattr(resp, "status", resp.getcode())
+            if streaming:
+                return _UrllibResponse(status, stream=resp)
+            try:
+                return _UrllibResponse(status, raw=resp.read())
+            finally:
+                resp.close()
+        except urllib.error.HTTPError as exc:
+            try:
+                body = exc.read()
+            finally:
+                exc.close()
+            return _UrllibResponse(exc.code, raw=body)
+        except TimeoutError as exc:
+            raise TimeoutException(str(exc)) from exc
+        except urllib.error.URLError as exc:
+            if isinstance(exc.reason, TimeoutError):
+                raise TimeoutException(str(exc)) from exc
+            raise HTTPError(str(exc)) from exc
+        except OSError as exc:
+            raise HTTPError(str(exc)) from exc
+
+    def get(
+        self,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+        timeout: float | None = None,
+    ) -> _UrllibResponse:
+        req = urllib.request.Request(
+            self._url(path, params),
+            headers={"Accept": "application/json", "User-Agent": "easymsa-portable/0.1"},
+            method="GET",
+        )
+        return self._open(req, timeout=timeout, streaming=False)
+
+    @contextmanager
+    def stream(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+        timeout: float | None = None,
+    ) -> Iterator[_UrllibResponse]:
+        req = urllib.request.Request(
+            self._url(path, params),
+            headers={"User-Agent": "easymsa-portable/0.1"},
+            method=method.upper(),
+        )
+        resp = self._open(req, timeout=timeout, streaming=True)
+        try:
+            yield resp
+        finally:
+            resp.close()
+
+    def post(
+        self,
+        path: str,
+        *,
+        data: dict[str, Any] | None = None,
+        files: dict[str, tuple[str, Any, str]] | None = None,
+        timeout: float | None = None,
+    ) -> _UrllibResponse:
+        boundary = f"----EasyMSABoundary{uuid4().hex}"
+        buf = io.BytesIO()
+        for key, value in (data or {}).items():
+            buf.write(f"--{boundary}\r\n".encode("ascii"))
+            buf.write(f'Content-Disposition: form-data; name="{key}"\r\n\r\n'.encode())
+            buf.write(str(value).encode())
+            buf.write(b"\r\n")
+        for field_name, (filename, fileobj, content_type) in (files or {}).items():
+            buf.write(f"--{boundary}\r\n".encode("ascii"))
+            buf.write(
+                f'Content-Disposition: form-data; name="{field_name}"; filename="{filename}"\r\n'.encode()
+            )
+            buf.write(f"Content-Type: {content_type}\r\n\r\n".encode("ascii"))
+            shutil.copyfileobj(fileobj, buf, 1024 * 1024)
+            buf.write(b"\r\n")
+        buf.write(f"--{boundary}--\r\n".encode("ascii"))
+        payload = buf.getvalue()
+        req = urllib.request.Request(
+            self._url(path),
+            data=payload,
+            headers={
+                "Content-Type": f"multipart/form-data; boundary={boundary}",
+                "Content-Length": str(len(payload)),
+                "Accept": "application/json",
+                "User-Agent": "easymsa-portable/0.1",
+            },
+            method="POST",
+        )
+        return self._open(req, timeout=timeout, streaming=False)
+
+
+def _check(response: Any) -> None:
     if response.status_code == 410:
         raise CloudError(
             "JOB_EXPIRED", "Job expired or was deleted. EasyMSA retains results for seven days."
@@ -298,7 +490,7 @@ def _check(response: httpx.Response) -> None:
             raise CloudError(f"HTTP_{response.status_code}", "EasyMSA request failed.") from None
 
 
-def _json(response: httpx.Response) -> dict:
+def _json(response: Any) -> dict:
     _check(response)
     body = response.json()
     if not isinstance(body, dict):
@@ -332,16 +524,22 @@ def _reserve_submission(directory: Path, *, import_job_id: str | None = None):
 
 
 class EasyMSAClient:
-    def __init__(
-        self, settings: Settings | None = None, *, transport: httpx.BaseTransport | None = None
-    ):
+    def __init__(self, settings: Settings | None = None, *, transport: Any | None = None):
         self.settings = settings or Settings()
-        self.http = httpx.Client(
-            base_url=self.settings.api_base_url,
-            timeout=self.settings.http_timeout,
-            transport=transport,
-            follow_redirects=False,
-        )
+        if _USE_HTTPX:
+            self.http = _httpx.Client(
+                base_url=self.settings.api_base_url,
+                timeout=self.settings.http_timeout,
+                transport=transport,
+                follow_redirects=False,
+            )
+        else:
+            if transport is not None:
+                raise RuntimeError("Custom httpx transport requires httpx to be installed.")
+            self.http = _UrllibClient(
+                base_url=self.settings.api_base_url,
+                timeout=self.settings.http_timeout,
+            )
 
     def __enter__(self):
         return self
@@ -491,7 +689,7 @@ class EasyMSAClient:
                     self._endpoint(job.jobId) + "/preprocess/" + kind, params={"token": job.token}
                 )
                 details["preprocess_" + kind] = _summary(_json(response))
-            except (CloudError, httpx.HTTPError, ValueError):
+            except (CloudError, HTTPError, ValueError):
                 details["preprocess_" + kind] = {"unavailable": True}
         return details
 
@@ -665,12 +863,11 @@ class EasyMSAClient:
                 "code": exc.code,
                 "message": str(exc),
             }
-        except httpx.HTTPError as exc:
+        except HTTPError as exc:
             return {
                 **result,
                 "status": "running"
-                if isinstance(exc, httpx.TimeoutException)
-                and result.get("remote_status") != "completed"
+                if isinstance(exc, TimeoutException) and result.get("remote_status") != "completed"
                 else "error",
                 "message": "Network interruption. Resume this job with get_msa_job without resubmitting.",
             }

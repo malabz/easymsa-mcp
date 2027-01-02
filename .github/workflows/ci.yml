@@ -37,8 +37,10 @@ jobs:
         run: >-
           pytest -v tests/test_performance_and_parity.py tests/test_fasta_qc_and_router.py
           tests/test_fasta_prepare.py tests/test_alignment_stats.py tests/test_local_runner.py
-      - name: Run standalone QC without site packages
-        run: python -I -S skills/multiple-sequence-alignment/scripts/fasta_qc.py --demo --json
+      - name: Run standalone skill scripts without site packages
+        run: |
+          python -I -S skills/multiple-sequence-alignment/scripts/fasta_qc.py --demo --json
+          python -I -S skills/multiple-sequence-alignment/scripts/easymsa_cli.py inspect --demo --json
 
   conda-malab-linux:
     runs-on: ubuntu-latest

@@ -271,7 +271,7 @@ def _match_table(consensus: dict, width: int, np):
     return match_lut, remap
 
 
-def _row_counts(mask, np):
+def _tile_row_counts(mask, np):
     # For long contiguous rows the flat count_nonzero kernel avoids widening
     # every cell to an integer for the axis reduction.
     if mask.shape[1] >= 2048:
@@ -289,13 +289,15 @@ def _rows_numpy(path: str, consensus: dict, width: int, has_gaps: bool, np):
         matches = np.zeros(len(ids), dtype=np.int64)
         for selection, tile in _tiles(block):
             if has_gaps:
-                gaps += _row_counts(tile == _GAP, np)
+                gaps += _tile_row_counts(tile == _GAP, np)
             if modes is not None:
                 for mode in modes:
-                    matches += _row_counts(tile == mode[selection], np)
+                    matches += _tile_row_counts(tile == mode[selection], np)
                 continue
             symbols = tile if remap is None else remap[tile]
-            matches += _row_counts(match_lut[:, selection][symbols, np.arange(tile.shape[1])], np)
+            matches += _tile_row_counts(
+                match_lut[:, selection][symbols, np.arange(tile.shape[1])], np
+            )
         for i, identifier in enumerate(ids):
             rows.append(_row_rates(identifier, width, int(gaps[i]), int(matches[i])))
     return rows

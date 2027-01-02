@@ -253,17 +253,23 @@ def _verified(
         raise ValueError("Aligner output is missing FASTA records.")
 
 
+_HAS_WIN32JOB = False
 if os.name == "nt":
-    import win32api
-    import win32con
-    import win32job
+    try:
+        import win32api
+        import win32con
+        import win32job
+
+        _HAS_WIN32JOB = True
+    except ModuleNotFoundError:
+        _HAS_WIN32JOB = False
 
 
 def _wait(proc: subprocess.Popen, timeout: float) -> None:
     """Contain child writers spawned by virtualenv launchers or CLI wrappers."""
     job = None
     try:
-        if os.name == "nt":
+        if os.name == "nt" and _HAS_WIN32JOB:
             job = win32job.CreateJobObject(None, "")
             access = win32con.PROCESS_SET_QUOTA | win32con.PROCESS_TERMINATE
             try:
@@ -281,6 +287,14 @@ def _wait(proc: subprocess.Popen, timeout: float) -> None:
     except (subprocess.TimeoutExpired, KeyboardInterrupt):
         if job is not None:
             win32job.TerminateJobObject(job, 1)
+        elif os.name == "nt":
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+            proc.kill()
         else:
             try:
                 os.killpg(proc.pid, signal.SIGKILL)

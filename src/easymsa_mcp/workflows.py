@@ -9,12 +9,9 @@ from functools import wraps
 from pathlib import Path
 from typing import Literal
 
-import httpx
-from pydantic import ValidationError, validate_call
-
 from .alignment_stats import extract_subalignment, summarize_alignment
 from .bundle import provenance, write_bundle
-from .cloud_client import CloudError, EasyMSAClient, validate_realign_input
+from .cloud_client import CloudError, EasyMSAClient, HTTPError, validate_realign_input
 from .config import Settings, configure_backend_preference
 from .discovery import (
     DISPLAY_NAMES,
@@ -38,7 +35,9 @@ from .models import (
     Preprocess,
     Stage,
     Strictness,
+    ValidationError,
     validate_algorithm_params,
+    validate_call,
 )
 from .output_paths import RUN_LOCK, SUBMIT_LOCK, _check_output, reserve_marker
 from .qc_router import inspect_fasta
@@ -60,7 +59,7 @@ def structured(fn):
             }
         except CloudError as exc:
             return {"status": "error", "code": exc.code, "message": str(exc)}
-        except httpx.HTTPError:
+        except HTTPError:
             return {
                 "status": "error",
                 "message": "The EasyMSA request was interrupted. Check existing jobs before retrying.",
