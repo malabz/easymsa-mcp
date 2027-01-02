@@ -3,7 +3,7 @@ name: multiple-sequence-alignment
 description: "Use when aligning homologous DNA, RNA or protein FASTA (.fa/.fasta/.faa/.aln) sequences, running SuperMUSCLE, MAFFT, MUSCLE, HAlign, FMAlign2, minipoa or ReAlign-N, working with viral, organellar or rRNA cohorts, or performing alignment QC and coordinate slicing. 用于多序列比对（MSA）、核酸或蛋白质序列比对、比对精修、质量检查与区间切片。"
 license: MIT
 metadata:
-  version: "0.1.6"
+  version: "0.1.7"
   author: "EasyMSA Team"
   homepage: "https://easymsa.cn/"
   edam-topic: "topic_0182"

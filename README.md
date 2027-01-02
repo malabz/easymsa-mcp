@@ -2,7 +2,7 @@
 
 <!-- mcp-name: io.github.malabz/easymsa-mcp -->
 
-Inspect, prepare, align, refine and audit homologous FASTA files through eight MCP tools, a command-line interface or a [portable agent skill](https://github.com/malabz/easymsa-mcp/blob/main/skills/multiple-sequence-alignment/SKILL.md). Large sequences stay in files. Tools return bounded QC summaries, artifact paths and private viewer links.
+Inspect, prepare, align, refine and audit homologous FASTA files through eight MCP tools, a command-line interface or a portable agent skill. Large sequences stay in files, and tools return bounded QC summaries, artifact paths and private viewer links (see the [portable SKILL.md specification](https://github.com/malabz/easymsa-mcp/blob/main/skills/multiple-sequence-alignment/SKILL.md)).
 
 **You choose the execution backend once.** The local package can inspect and prepare files before you choose. Subsequent `auto` runs reuse your choice. For a private run, `--privacy local_only` works even before you set a default.
 
@@ -218,4 +218,4 @@ EasyMSA ships as a pure-Python `py3-none-any` wheel. On mainstream 64-bit Linux,
 
 HTTP tests use `httpx.MockTransport` and local tests launch Python fixture programs. Run `python tools/sync_skill.py` after editing shared QC, model data or the demo, then `python tools/sync_skill.py --check` to verify the embedded tree and portable copy.
 
-Cite **EasyMSA Team. EasyMSA MCP, version 0.1.6.** [Source repository](https://github.com/malabz/easymsa-mcp). Include the actual aligner, analysis parameters, version and [EasyMSA service](https://easymsa.cn/) when applicable. The wrapper and skill are [MIT licensed](https://github.com/malabz/easymsa-mcp/blob/main/LICENSE). External programs retain their own licenses.
+Cite **EasyMSA Team. EasyMSA MCP, version 0.1.7.** [Source repository](https://github.com/malabz/easymsa-mcp). Include the actual aligner, analysis parameters, version and [EasyMSA service](https://easymsa.cn/) when applicable. The wrapper and skill are [MIT licensed](https://github.com/malabz/easymsa-mcp/blob/main/LICENSE). External programs retain their own licenses.

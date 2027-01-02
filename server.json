@@ -3,7 +3,7 @@
   "name": "io.github.malabz/easymsa-mcp",
   "title": "EasyMSA — Scalable Multiple Sequence Alignment",
   "description": "Hybrid cloud and local DNA, RNA, and protein multiple sequence alignment (MSA) powered by EasyMSA.",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "websiteUrl": "https://easymsa.cn/",
   "repository": {
     "url": "https://github.com/malabz/easymsa-mcp",
@@ -29,7 +29,7 @@
     {
       "registryType": "pypi",
       "identifier": "easymsa-mcp",
-      "version": "0.1.6",
+      "version": "0.1.7",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"

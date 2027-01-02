@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Literal
 
 from .alignment_stats import extract_subalignment, summarize_alignment
-from .bundle import provenance, write_bundle
+from .bundle import config_cli_commands, provenance, write_bundle
 from .cloud_client import CloudError, EasyMSAClient, HTTPError, validate_realign_input
 from .config import Settings, configure_backend_preference
 from .discovery import (
@@ -72,9 +72,13 @@ def structured(fn):
 
 def preference_required(preference: dict) -> dict:
     settings = Settings()
+    cli_commands = config_cli_commands()
     return {
         "status": "preference_required",
         "configured": False,
+        "started": False,
+        "uploaded": False,
+        "notice": "No alignment has started and no data has been uploaded.",
         "recommended_backend": "easymsa_cloud",
         "config_path": preference["config_path"],
         "available_local_tools": sorted(discover_tools()),
@@ -82,7 +86,14 @@ def preference_required(preference: dict) -> dict:
             "easymsa_cloud": f"(Recommended) Run nucleotide (HAlign-5/FMAlign2/minipoa/MAFFT/ReAlign-N) and protein (SuperMUSCLE) alignments on {settings.frontend_base_url} (API: {settings.api_base_url}) with auto-compressed upload, CART decision tree routing, and billion-cell interactive browser viewer — zero local setup required.",
             "local": "Run offline with installed EasyMSA tools (SuperMUSCLE, HAlign-5/4, FMAlign2, minipoa, ReAlign-N via Conda or GitHub source build) or last-resort legacy fallbacks without uploading sequences.",
         },
-        "action_required": "Ask the user ONCE which default backend they prefer — recommending 'easymsa_cloud' first ('easymsa_cloud' or 'local') — call configure_backend_preference(default_backend=...), and then re-run this tool. Future runs will use their saved choice automatically without asking again.",
+        "cli_commands": cli_commands,
+        "action_required": (
+            "No alignment has started and no data has been uploaded. "
+            "Ask the user ONCE which default backend they prefer — recommending 'easymsa_cloud' first "
+            "('easymsa_cloud' or 'local'). In an MCP client, call configure_backend_preference(default_backend=...) "
+            f"and re-run this tool; in a terminal or standalone skill CLI, run `{cli_commands['easymsa_cloud']}` "
+            f"or `{cli_commands['local']}` and retry. Future runs will use their saved choice automatically without asking again."
+        ),
     }
 
 

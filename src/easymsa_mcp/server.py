@@ -18,6 +18,7 @@ except ModuleNotFoundError as exc:
 
     SDK_V2 = False
 
+from . import __version__
 from .workflows import TOOLS
 
 
@@ -39,8 +40,13 @@ def _async_tool(fn):
 
 def create_server(host: str = "127.0.0.1", port: int = 8000) -> MCPServer:
     # Early FastMCP constructors accept these through **settings.
-    kwargs = {} if SDK_V2 else {"host": host, "port": port}
+    kwargs: dict[str, Any] = {} if SDK_V2 else {"host": host, "port": port}
+    if "version" in inspect.signature(MCPServer).parameters:
+        kwargs["version"] = __version__
     app = MCPServer("easymsa", **kwargs)
+    lowlevel = getattr(app, "_mcp_server", None)
+    if lowlevel is not None and not getattr(lowlevel, "version", None):
+        lowlevel.version = __version__
     for fn in TOOLS:
         app.add_tool(_async_tool(fn))
     return app

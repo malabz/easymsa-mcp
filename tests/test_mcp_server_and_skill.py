@@ -63,7 +63,10 @@ async def test_real_stdio_handshake(tmp_path, fasta):
     )
     with anyio.fail_after(35):
         async with stdio_client(params) as streams, ClientSession(*streams) as session:
-            await session.initialize()
+            init_result = await session.initialize()
+            server_info = getattr(init_result, "server_info", None) or init_result.serverInfo
+            assert server_info.name == "easymsa"
+            assert server_info.version == __version__
             assert {t.name for t in (await session.list_tools()).tools} == EXPECTED
             response = await session.call_tool(
                 "prepare_fasta",
@@ -137,6 +140,7 @@ async def test_streamable_http_initialize():
         )
         assert response.status_code == 200, response.text
         assert "serverInfo" in response.text and "easymsa" in response.text
+        assert f'"version":"{__version__}"' in response.text.replace(" ", "")
 
 
 def test_cli_all_commands(capsys, tmp_path, fasta, binary):
@@ -537,9 +541,24 @@ def test_portable_cli_full_workflow_without_site_packages(tmp_path):
 
         gate = run_cli("align", str(prep_fa), "-o", str(tmp_path / "run1"), expected_rc=2)
         assert gate["status"] == "preference_required"
+        assert gate["started"] is False and gate["uploaded"] is False
+        assert "No alignment has started and no data has been uploaded." in gate["notice"]
         assert gate["recommended_backend"] == "easymsa_cloud"
+        assert "-I" in gate["cli_commands"]["easymsa_cloud"]
+        assert "-S" in gate["cli_commands"]["easymsa_cloud"]
 
-        cfg = run_cli("config", "--default-backend", "easymsa_cloud")
+        import shlex
+
+        cfg_proc = subprocess.run(
+            shlex.split(gate["cli_commands"]["easymsa_cloud"]),
+            cwd=Path.cwd(),
+            capture_output=True,
+            check=True,
+            text=True,
+            env=env,
+            timeout=20,
+        )
+        cfg = json.loads(cfg_proc.stdout)
         assert cfg["configured"] and cfg["default_backend"] == "easymsa_cloud"
 
         aln = run_cli("align", str(prep_fa), "-o", str(tmp_path / "run1"), "--no-wait")
@@ -549,6 +568,51 @@ def test_portable_cli_full_workflow_without_site_packages(tmp_path):
         assert done["status"] == "completed" and done["method"] == "minipoa"
         assert done["input_verification"] == "verified"
         assert "https://easymsa.cn/#/results/job-align-1" in done["viewer_url"]
+
+        repro = Path(done["reproduce_path"])
+        repro_text = repro.read_text(encoding="utf-8")
+        assert "tok-secret-123" not in repro_text
+        assert "uploads the input FASTA to EasyMSA again" in repro_text
+        assert str(portable_cli) in repro_text
+
+        shell = shutil.which("sh")
+        if not shell and os.name == "nt" and (git := shutil.which("git")):
+            git_sh = Path(git).parents[1] / "bin" / "sh.exe"
+            if git_sh.is_file():
+                shell = str(git_sh)
+        if shell:
+            stripped_env = {**env, "PATH": str(Path(shell).parent), "PYTHONUTF8": "1"}
+            replay_dir = tmp_path / "skill replay"
+            repro_run = subprocess.run(
+                [shell, repro.name, str(replay_dir)],
+                cwd=repro.parent,
+                capture_output=True,
+                check=False,
+                encoding="utf-8",
+                errors="replace",
+                env=stripped_env,
+                timeout=30,
+            )
+            assert repro_run.returncode == 0, (repro_run.stdout, repro_run.stderr)
+            assert (replay_dir / "aligned.fasta").read_text(encoding="utf-8") == aligned_fasta
+            assert len(uploads) == 2
+
+            # Tamper with input FASTA: replay must abort before uploading
+            original_prep = prep_fa.read_text(encoding="utf-8")
+            prep_fa.write_text(">s1\nTTTTTTTTT\n>s2\nAAAAAAAAA\n", encoding="utf-8")
+            bad_replay = subprocess.run(
+                [shell, repro.name, str(tmp_path / "tampered-replay")],
+                cwd=repro.parent,
+                capture_output=True,
+                check=False,
+                encoding="utf-8",
+                errors="replace",
+                env=stripped_env,
+                timeout=30,
+            )
+            assert bad_replay.returncode == 1
+            assert len(uploads) == 2
+            prep_fa.write_text(original_prep, encoding="utf-8")
 
         ref = run_cli("refine", done["alignment_path"], "-o", str(tmp_path / "ref1"))
         assert ref["status"] == "completed" and ref["input_verification"] == "verified"
@@ -569,7 +633,55 @@ def test_portable_cli_full_workflow_without_site_packages(tmp_path):
             str(tmp_path / "slice.fa"),
         )
         assert sliced["sequence_count"] == 2 and sliced["alignment_length"] == 5
-        assert len(uploads) == 2
+        assert len(uploads) in (2, 3)
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_reproduce_launcher_modes_uvx_and_unactivated_venv(tmp_path, monkeypatch):
+    from easymsa_mcp import bundle
+
+    # 1. uvx ephemeral archive-v0 prefix: must invoke `uvx --from easymsa-mcp==<ver>`
+    # and never embed the ephemeral archive-v0 path in reproduce.sh.
+    fake_uv_cache = tmp_path / ".cache" / "uv" / "archive-v0" / "abc123hash"
+    fake_uvx = tmp_path / "custom-bin" / ("uvx.exe" if sys.platform == "win32" else "uvx")
+    fake_uvx.parent.mkdir(parents=True)
+    fake_uvx.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    monkeypatch.setattr(sys, "prefix", str(fake_uv_cache))
+    monkeypatch.setattr(sys, "argv", [str(fake_uv_cache / "bin" / "easymsa-mcp")])
+    monkeypatch.setattr(shutil, "which", lambda name: str(fake_uvx) if name == "uvx" else None)
+
+    kind, prefix = bundle.detect_launcher()
+    assert kind == "uvx"
+    assert prefix == [str(fake_uvx), "--from", f"easymsa-mcp=={__version__}", "easymsa-mcp"]
+    uvx_script = bundle._replay_commands(
+        ["align", "--input", "a.fa"], out_expr='--output-dir "$out"'
+    )
+    assert f"easymsa-mcp=={__version__}" in uvx_script
+    assert "archive-v0" not in uvx_script
+    assert uvx_script.splitlines()[-1].startswith("easymsa-mcp align")
+
+    # 2. Persistent unactivated venv: must invoke `<venv>/bin/easymsa-mcp` directly.
+    fake_venv = tmp_path / "my venv"
+    scripts_dir = "Scripts" if sys.platform == "win32" else "bin"
+    exe_name = "easymsa-mcp.exe" if sys.platform == "win32" else "easymsa-mcp"
+    fake_py = fake_venv / scripts_dir / ("python.exe" if sys.platform == "win32" else "python")
+    fake_cli = fake_venv / scripts_dir / exe_name
+    fake_cli.parent.mkdir(parents=True)
+    fake_py.write_text("", encoding="utf-8")
+    fake_cli.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    monkeypatch.setattr(sys, "prefix", str(fake_venv))
+    monkeypatch.setattr(sys, "executable", str(fake_py))
+    monkeypatch.setattr(sys, "argv", [str(fake_cli)])
+    monkeypatch.setattr(shutil, "which", lambda _name: None)
+
+    kind2, prefix2 = bundle.detect_launcher()
+    assert kind2 == "venv" and prefix2 == [str(fake_cli)]
+    venv_script = bundle._replay_commands(
+        ["align", "--input", "a.fa"], out_expr='--output-dir "$out"'
+    )
+    assert str(fake_cli) in venv_script
+    assert venv_script.splitlines()[-1].startswith("easymsa-mcp align")
+    cmds = bundle.config_cli_commands()
+    assert str(fake_cli) in cmds["easymsa_cloud"]

@@ -249,11 +249,20 @@ def _print_field(key: str, value) -> None:
 
 def _print_human(command: str, result: dict, verbose: bool) -> None:
     if result.get("status") == "preference_required":
+        cmds = result.get("cli_commands") or {}
+        if globals().get("_DEMO_FASTA") is not None and cmds:
+            cloud_cmd = cmds.get(
+                "easymsa_cloud", "easymsa-mcp config --default-backend easymsa_cloud"
+            )
+            local_cmd = cmds.get("local", "easymsa-mcp config --default-backend local")
+        else:
+            cloud_cmd = "easymsa-mcp config --default-backend easymsa_cloud"
+            local_cmd = "easymsa-mcp config --default-backend local"
         print(
             "Status    preference_required (no alignment started; no data uploaded)\n"
             "Configure your default backend once (easymsa_cloud is recommended):\n"
-            "  easymsa-mcp config --default-backend easymsa_cloud\n"
-            "  easymsa-mcp config --default-backend local"
+            f"  {cloud_cmd}\n"
+            f"  {local_cmd}"
         )
         return
     if result.get("status") == "inhouse_local_unavailable":

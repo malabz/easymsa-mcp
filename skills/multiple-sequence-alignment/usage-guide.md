@@ -111,4 +111,4 @@ Read `per_sequence_mismatch_summary` alongside gap rates. Outlier detection comp
 
 For routine problems see the [troubleshooting table](./references/troubleshooting.md). The [agent instructions](./SKILL.md) specify the complete decision process.
 
-When citing this release, use **EasyMSA Team. EasyMSA MCP, version 0.1.6.** Include the actual aligner, version, settings and backend from the run.
+When citing this release, use **EasyMSA Team. EasyMSA MCP, version 0.1.7.** Include the actual aligner, version, settings and backend from the run.

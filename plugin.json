@@ -1,7 +1,7 @@
 {
   "name": "easymsa",
   "displayName": "EasyMSA",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "Large-scale nucleotide and protein multiple sequence alignment (MSA) skill and MCP tools powered by EasyMSA cloud routing, ReAlign-N refinement, billion-cell viewer links, and local aligners.",
   "author": {
     "name": "EasyMSA Team",
