@@ -18,15 +18,22 @@ jobs:
           python-version: "3.13"
       - run: python -m pip install -e ".[dev]" build
       - run: python tools/sync_skill.py --check
+      - run: python tools/prepare_release.py --check
       - run: pytest -v
       - run: python -m build
+      - run: python tools/build_workbuddy_bundle.py --out-dir workbuddy-dist
       - uses: actions/upload-artifact@v4
         with:
           name: distributions
           path: dist/
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: workbuddy-bundle
+          path: workbuddy-dist/
+          if-no-files-found: error
 
-  publish:
+  publish-pypi:
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -37,3 +44,50 @@ jobs:
           name: distributions
           path: dist/
       - uses: pypa/gh-action-pypi-publish@release/v1
+
+  publish-mcp-registry:
+    needs: publish-pypi
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      MCP_PUBLISHER_VERSION: v1.8.69
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install mcp-publisher
+        run: |
+          set -euo pipefail
+          os="$(uname -s | tr '[:upper:]' '[:lower:]')"
+          arch="$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')"
+          archive="mcp-publisher_${os}_${arch}.tar.gz"
+          curl --fail --location --silent --show-error --output "${archive}" \
+            "https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}/${archive}"
+          tar -xzf "${archive}" mcp-publisher
+          chmod +x mcp-publisher
+      - name: Validate server.json
+        run: ./mcp-publisher validate server.json
+      - name: Login to MCP Registry via GitHub OIDC
+        run: ./mcp-publisher login github-oidc
+      - name: Publish server.json to Official MCP Registry
+        run: ./mcp-publisher publish --skip-existing --retry-timeout 5m server.json
+
+  github-release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: distributions
+          path: release-assets/
+      - uses: actions/download-artifact@v4
+        with:
+          name: workbuddy-bundle
+          path: release-assets/
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+          generate_release_notes: true

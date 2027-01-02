@@ -342,8 +342,62 @@ def test_manifests(manifest):
     if "mcpServers" in data:
         assert data["mcpServers"]["easymsa"]["command"] == "uvx"
     if manifest != "mcp_config.json":
-        assert data["name"] and data["version"] == __version__ == "0.1.4"
+        assert data["name"] and data["version"] == __version__
+        assert re.fullmatch(r"\d+\.\d+\.\d+", __version__)
     if manifest == "server.json":
+        assert data["name"] == "io.github.malabz/easymsa-mcp"
         assert all(package["version"] == __version__ for package in data["packages"])
+        assert any(
+            remote["type"] == "streamable-http" and remote["url"] == "https://api.easymsa.cn/mcp"
+            for remote in data["remotes"]
+        )
     if manifest == ".claude-plugin/plugin.json":
         assert {"supermuscle", "minipoa", "fmalign2", "realign-n"} <= set(data["keywords"])
+
+
+def test_release_prep_and_workbuddy_bundle(tmp_path):
+    check = subprocess.run(
+        [sys.executable, "tools/prepare_release.py", "--check"],
+        cwd=ROOT,
+        capture_output=True,
+        check=True,
+        text=True,
+        timeout=20,
+    )
+    assert json.loads(check.stdout)["version"] == __version__
+
+    out_dir = tmp_path / "wb"
+    bundle = subprocess.run(
+        [
+            sys.executable,
+            "tools/build_workbuddy_bundle.py",
+            "--no-repo-icon",
+            "--out-dir",
+            str(out_dir),
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        check=True,
+        text=True,
+        timeout=30,
+    )
+    info = json.loads(bundle.stdout)
+    icon_bytes = Path(info["icon_path"]).read_bytes()
+    assert icon_bytes[:8] == b"\x89PNG\r\n\x1a\n"
+    assert int.from_bytes(icon_bytes[16:20], "big") == 512
+    assert int.from_bytes(icon_bytes[20:24], "big") == 512
+
+    import zipfile
+
+    with zipfile.ZipFile(info["zip_path"]) as zf:
+        names = zf.namelist()
+        assert "multiple-sequence-alignment/SKILL.md" in names
+        assert "multiple-sequence-alignment/scripts/fasta_qc.py" in names
+        assert all(name.startswith("multiple-sequence-alignment/") for name in names)
+        assert not any("__pycache__" in name or ".DS_Store" in name for name in names)
+        wb_skill = zf.read("multiple-sequence-alignment/SKILL.md").decode("utf-8")
+        _, header, _ = wb_skill.split("---", 2)
+        meta = yaml.safe_load(header)
+        assert meta["name"] == "multiple-sequence-alignment"
+        assert meta["version"] == __version__
+        assert meta["display_name"] and meta["description_zh"] and meta["examples_zh"]
