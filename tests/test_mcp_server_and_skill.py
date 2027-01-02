@@ -400,7 +400,8 @@ def test_release_prep_and_workbuddy_bundle(tmp_path):
         meta = yaml.safe_load(header)
         assert meta["name"] == "multiple-sequence-alignment"
         assert meta["version"] == __version__
-        assert meta["display_name"] and meta["description_zh"] and meta["examples_zh"]
+        assert meta["display_name"] == "EasyMSA" and meta["display_name_en"] == "EasyMSA"
+        assert meta["description_zh"] and meta["examples_zh"]
 
     for key, expected_source, expected_type in (
         ("connector_cloud_zip_path", "easymsa", "streamableHttp"),

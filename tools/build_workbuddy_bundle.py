@@ -70,8 +70,8 @@ def build_workbuddy_skill_markdown(canonical_text: str, version: str) -> str:
     frontmatter = [
         "---",
         "name: multiple-sequence-alignment",
-        f"display_name: {_yaml_quote('EasyMSA 多序列比对与质量控制')}",
-        f"display_name_en: {_yaml_quote('EasyMSA Multiple Sequence Alignment')}",
+        f"display_name: {_yaml_quote('EasyMSA')}",
+        f"display_name_en: {_yaml_quote('EasyMSA')}",
         f"description: {_yaml_quote(description)}",
         f"description_zh: {_yaml_quote(description_zh)}",
         f"description_en: {_yaml_quote(description_en)}",
@@ -232,7 +232,7 @@ def _build_connector_meta(version: str, *, mode: str) -> dict[str, object]:
     if mode == "cloud":
         return {
             "name": "EasyMSA",
-            "name_zh": "EasyMSA 多序列比对",
+            "name_zh": "EasyMSA",
             "name_en": "EasyMSA",
             "description": (
                 "Scalable DNA, RNA, and protein MSA with CART routing, "
