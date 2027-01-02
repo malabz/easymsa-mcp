@@ -94,8 +94,8 @@ jobs:
               dna.write_text(f">d1\n{base}\n>d2\n{''.join(s2)}\n>d3\n{''.join(s3)}\n")
               r_h5 = run_msa(str(dna), str(work / "out_h5"), method="halign5", threads=2, algorithm_params={"msa_tool": "minipoa"})
               assert r_h5["status"] == "completed" and r_h5["method"] == "halign5", r_h5
-              rows_h5 = list(read_fasta(r_h5["alignment_path"]))
-              assert len(rows_h5) == 3 and "R" in rows_h5[1].sequence and "Y" in rows_h5[2].sequence
+              rows_h5 = {r.id: r.sequence for r in read_fasta(r_h5["alignment_path"])}
+              assert len(rows_h5) == 3 and "R" in rows_h5["d2"] and "Y" in rows_h5["d3"]
 
               s2[300] = "A" if base[300] != "A" else "G"
               s3[500] = "C" if base[500] != "C" else "T"
